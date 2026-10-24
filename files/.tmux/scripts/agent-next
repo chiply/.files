@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# Switch this tmux client to the coding agent that wants you most:
+# blocked first, then done (finished while you were elsewhere).
+# Bound to PREFIX a in ~/.tmux.conf; tmuxel's `, T n' is the Emacs twin.
+#
+#   agent-next CLIENT     CLIENT is #{client_name}, passed by the binding
+#
+# Agents are panes with @agent_state set (~/.claude/claude-agent-state.sh).
+# The pane you are on is skipped, so repeating walks through them all.
+
+set -uo pipefail
+client=${1:-}
+current=$(tmux display -p ${client:+-c "$client"} '#{pane_id}' 2>/dev/null)
+
+target=$(tmux list-panes -a -F '#{session_name}	#{pane_id}	#{@agent_state}	#{session_id}:#{window_id}' |
+  awk -F'\t' -v cur="$current" '
+    $1 ~ /^_tmuxel_/ || $2 == cur { next }
+    $3 == "blocked" && !b { b = $2 "\t" $4 }
+    $3 == "done"    && !d { d = $2 "\t" $4 }
+    END { if (b) print b; else if (d) print d }')
+
+if [ -z "$target" ]; then
+  tmux display-message ${client:+-c "$client"} "No agent needs you"
+  exit 0
+fi
+pane=${target%%	*} window=${target#*	}
+tmux switch-client ${client:+-c "$client"} -t "$window" \; select-pane -t "$pane"

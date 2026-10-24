@@ -18,6 +18,7 @@ SETTINGS="$HOME/.claude/settings.json"
 # Resolved now rather than left as a literal $HOME, so the value in the JSON
 # never depends on how Claude Code chooses to invoke the command.
 SCRIPT="$HOME/.claude/claude-notify.sh"
+STATE_SCRIPT="$HOME/.claude/claude-agent-state.sh"
 
 command -v jq >/dev/null || { echo "install_claude_hooks: jq not found" >&2; exit 1; }
 
@@ -27,13 +28,17 @@ mkdir -p "$(dirname "$SETTINGS")"
 tmp=$(mktemp)
 trap 'rm -f "$tmp"' EXIT
 
-jq --arg cmd "$SCRIPT" '
-  # Drop any previous claude-notify entries, then drop hook groups left empty,
+jq --arg cmd "$SCRIPT" --arg state "$STATE_SCRIPT" '
+  # Drop any previous entries of ours, then drop hook groups left empty,
   # so re-running is a replace rather than an append.
   def without_notify:
     (. // [])
-    | map(.hooks |= map(select((.command // "") | test("claude-notify\\.sh") | not)))
+    | map(.hooks |= map(select((.command // "")
+                               | test("claude-(notify|agent-state)\\.sh") | not)))
     | map(select((.hooks | length) > 0));
+  # claude-agent-state.sh publishes working/blocked/done on the tmux pane.
+  # Synchronous: one tmux call, and async runs could land out of order.
+  def with_state: . + [{ hooks: [{ type: "command", command: $state }] }];
 
   .hooks //= {}
   # UserPromptSubmit stamps the turn start time; Stop reads it and notifies.
@@ -44,10 +49,15 @@ jq --arg cmd "$SCRIPT" '
   | .hooks.Stop =
       (.hooks.Stop | without_notify)
       + [{ hooks: [{ type: "command", command: $cmd, async: true }] }]
+  | .hooks.UserPromptSubmit |= with_state
+  | .hooks.Stop |= with_state
+  | reduce ("SessionStart", "SessionEnd", "PostToolUse", "Notification",
+            "StopFailure") as $e
+      (.; .hooks[$e] = ((.hooks[$e] | without_notify) | with_state))
 ' "$SETTINGS" > "$tmp"
 
 # Only overwrite once jq has produced valid JSON.
 jq -e . "$tmp" >/dev/null
 cat "$tmp" > "$SETTINGS"
 
-echo "install_claude_hooks: wired $SCRIPT into $SETTINGS"
+echo "install_claude_hooks: wired $SCRIPT and $STATE_SCRIPT into $SETTINGS"

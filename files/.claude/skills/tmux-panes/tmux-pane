@@ -1,0 +1,176 @@
+#!/usr/bin/env bash
+# tmux-pane: let an agent run things in tmux panes the user can watch.
+#
+# The agent's own pane is $TMUX_PANE.  Everything it opens lands in the
+# same session, detached (focus never moves), titled, and tagged with
+# @spawned_by=<agent pane> so `list' and `kill' stay within its own.
+#
+#   tmux-pane run   [--split|--vsplit] [--name N] [--cwd D] -- 'CMD'
+#   tmux-pane agent [--split|--vsplit] [--name N] [--cwd D] [--cmd claude] -- 'PROMPT'
+#   tmux-pane send  PANE TEXT            type TEXT, then Enter
+#   tmux-pane keys  PANE KEY...          raw keys, e.g. C-c
+#   tmux-pane capture PANE [LINES]       last LINES of output (default 100)
+#   tmux-pane wait  PANE REGEX [SECS]    until output matches (default 60s)
+#   tmux-pane wait-agent PANE [SECS]     until the agent is done/blocked
+#   tmux-pane list  [--all]              panes this agent opened
+#   tmux-pane kill  PANE                 close a pane this agent opened
+#
+# PANE is a pane id (%N) as printed by run/agent, or a NAME given there.
+# Exit codes: 0 ok, 1 timeout / not found, 2 usage, 3 not in tmux.
+
+set -uo pipefail
+
+die() { printf 'tmux-pane: %s\n' "$1" >&2; exit "${2:-2}"; }
+[ -n "${TMUX_PANE:-}" ] || die "not inside tmux (no \$TMUX_PANE)" 3
+
+self=$TMUX_PANE
+session=$(tmux display -p -t "$self" '#{session_id}') || die "cannot reach tmux" 3
+
+# Resolve a pane id or a name given at run/agent time.
+resolve() {
+  local want=$1 id
+  if [[ $want == %* ]]; then
+    tmux display -p -t "$want" '#{pane_id}' 2>/dev/null || die "no pane $want" 1
+    return
+  fi
+  id=$(tmux list-panes -s -t "$session" -F '#{pane_id}	#{@spawned_name}' |
+       awk -F'\t' -v n="$want" '$2 == n { id = $1 } END { print id }')
+  [ -n "$id" ] || die "no pane named $want" 1
+  printf '%s\n' "$id"
+}
+
+# open_pane MODE NAME CWD CMD: a detached pane running CMD; prints its id.
+# CMD runs in an interactive $SHELL (so rc-file PATH, mise and aliases
+# apply), which then becomes a plain shell: the pane outlives the
+# command, and the user can scroll, rerun or take over.  The command is
+# never typed, so its own text cannot satisfy a `wait'.
+open_pane() {
+  local mode=$1 name=$2 cwd=$3 cmd=$4 id sh=${SHELL:-/bin/sh}
+  local argv=("$sh" -ic "$cmd"'; exec "$SHELL" -i')
+  case $mode in
+    window) id=$(tmux new-window -d -P -F '#{pane_id}' -t "$session:" -n "$name" -c "$cwd" "${argv[@]}") ;;
+    split)  id=$(tmux split-window -d -h -P -F '#{pane_id}' -t "$self" -c "$cwd" "${argv[@]}") ;;
+    vsplit) id=$(tmux split-window -d -v -P -F '#{pane_id}' -t "$self" -c "$cwd" "${argv[@]}") ;;
+  esac
+  [ -n "$id" ] || die "could not open a pane" 1
+  tmux select-pane -t "$id" -T "$name" \; \
+       set -p -t "$id" @spawned_by "$self" \; \
+       set -p -t "$id" @spawned_name "$name" \; \
+       set -p -t "$id" @spawned_at "$(date +%s)"
+  printf '%s\n' "$id"
+}
+
+parse_open_flags() {
+  mode=window name="" cwd=$PWD agent_cmd=claude
+  while [ $# -gt 0 ]; do
+    case $1 in
+      --split)  mode=split ;;
+      --vsplit) mode=vsplit ;;
+      --window) mode=window ;;
+      --name)   name=${2:?--name needs a value}; shift ;;
+      --cwd)    cwd=${2:?--cwd needs a value}; shift ;;
+      --cmd)    agent_cmd=${2:?--cmd needs a value}; shift ;;
+      --)       shift; break ;;
+      *)        break ;;
+    esac
+    shift
+  done
+  rest="$*"
+}
+
+cmd=${1:-}; shift || true
+case $cmd in
+  run)
+    parse_open_flags "$@"
+    [ -n "$rest" ] || die "run: no command"
+    [ -n "$name" ] || name=${rest%% *}
+    open_pane "$mode" "$name" "$cwd" "$rest"
+    ;;
+
+  agent)
+    parse_open_flags "$@"
+    [ -n "$rest" ] || die "agent: no prompt"
+    [ -n "$name" ] || name=agent
+    # Its own pane, so its hooks publish its own @agent_state.
+    open_pane "$mode" "$name" "$cwd" "$agent_cmd $(printf '%q' "$rest")"
+    ;;
+
+  send)
+    [ $# -ge 2 ] || die "send PANE TEXT"
+    id=$(resolve "$1") || exit $?; shift
+    tmux send-keys -t "$id" -l -- "$*" \; send-keys -t "$id" Enter
+    ;;
+
+  keys)
+    [ $# -ge 2 ] || die "keys PANE KEY..."
+    id=$(resolve "$1") || exit $?; shift
+    tmux send-keys -t "$id" "$@"
+    ;;
+
+  capture)
+    [ $# -ge 1 ] || die "capture PANE [LINES]"
+    id=$(resolve "$1") || exit $?
+    # Drop the blank rows below the last output.
+    n=${2:-100}
+    tmux capture-pane -p -J -t "$id" -S "-$n" |
+      awk '{ l[NR] = $0 } NF { last = NR } END { for (i = 1; i <= last; i++) print l[i] }' |
+      tail -n "$n"
+    ;;
+
+  wait)
+    [ $# -ge 2 ] || die "wait PANE REGEX [SECS]"
+    id=$(resolve "$1") || exit $?
+    re=$2 secs=${3:-60}
+    deadline=$(( $(date +%s) + secs ))
+    while :; do
+      line=$(tmux capture-pane -p -J -t "$id" -S -500 2>/dev/null | grep -E -- "$re" | tail -1)
+      [ -n "$line" ] && { printf '%s\n' "$line"; exit 0; }
+      tmux display -p -t "$id" '#{pane_id}' >/dev/null 2>&1 ||
+        die "pane $id closed before matching" 1
+      (( $(date +%s) >= deadline )) && die "timed out after ${secs}s waiting for /$re/" 1
+      sleep 0.5
+    done
+    ;;
+
+  wait-agent)
+    [ $# -ge 1 ] || die "wait-agent PANE [SECS]"
+    id=$(resolve "$1") || exit $?
+    secs=${2:-600}
+    deadline=$(( $(date +%s) + secs ))
+    seen_work=0
+    while :; do
+      state=$(tmux show -pqv -t "$id" @agent_state 2>/dev/null)
+      [ "$state" = working ] && seen_work=1
+      case $state in
+        blocked) printf 'blocked\n'; exit 0 ;;
+        done|idle) [ $seen_work = 1 ] && { printf '%s\n' "$state"; exit 0; } ;;
+      esac
+      tmux display -p -t "$id" '#{pane_id}' >/dev/null 2>&1 ||
+        die "pane $id closed" 1
+      (( $(date +%s) >= deadline )) && die "timed out after ${secs}s (state: ${state:-none})" 1
+      sleep 1
+    done
+    ;;
+
+  list)
+    filter='#{==:#{@spawned_by},'"$self"'}'
+    [ "${1:-}" = --all ] && filter=1
+    printf 'PANE\tAT\tNAME\tRUNNING\tAGENT\n'
+    tmux list-panes -s -t "$session" -f "$filter" \
+      -F '#{pane_id}	#{window_index}.#{pane_index}	#{?#{@spawned_name},#{@spawned_name},#{pane_title}}	#{pane_current_command}	#{@agent_state}'
+    ;;
+
+  kill)
+    [ $# -ge 1 ] || die "kill PANE"
+    id=$(resolve "$1") || exit $?
+    [ "$(tmux show -pqv -t "$id" @spawned_by)" = "$self" ] ||
+      die "refusing to kill $id: this agent did not open it" 1
+    tmux kill-pane -t "$id"
+    ;;
+
+  ""|-h|--help|help)
+    sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'
+    ;;
+
+  *) die "unknown command: $cmd (try --help)" ;;
+esac

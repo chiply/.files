@@ -596,3 +596,7 @@ fi
 if [[ "$INSIDE_EMACS" == 'ghostel' && -n "$ZETTA_GHOSTEL_NO_TRUECOLOR" ]]; then
   unset COLORTERM
 fi
+
+# Command state on the tmux pane (@cmd_state etc.) for tmuxel's sidebar.
+# Last, so it wraps the final precmd.
+[[ -f ~/.config/zsh/tmux-command-status.zsh ]] && source ~/.config/zsh/tmux-command-status.zsh

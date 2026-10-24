@@ -38,7 +38,34 @@ setw -g window-active-style "bg=default"
 set -g pane-border-style "fg=colour0"
 set -g pane-active-border-style "fg=colour7"
 set -g pane-border-status top
-set -g pane-border-format " #[fg=colour7,bold]#{pane_index}#[default,fg=colour8] #{pane_title} #[fg=colour0]#{pane_current_command} #{?window_zoomed_flag,#[fg=colour7 bold] ZOOM ,}"
+set -g pane-border-format " #[fg=colour7,bold]#{pane_index}#[default,fg=colour8] #{pane_title} #[fg=colour0]#{pane_current_command} #{?window_zoomed_flag,#[fg=colour7 bold] ZOOM ,}#{E:@agent-border}"
+
+# -- Agent state -------------------------------------------------------------
+#
+# ~/.claude/claude-agent-state.sh sets @agent_state on a coding agent's
+# pane (working / blocked / done / idle) -- the herdr/Rex "agent at a
+# glance" signal, carried by tmux options because tmux swallows the OSC
+# those tools use.  Ranked by how much the pane wants you, on the ladder:
+# blocked is the inverse pill, unseen `done' is body ink, `working' is
+# mid, `idle' (done and already looked at) is subtle.  Commas inside a
+# conditional branch are escaped as #, .
+
+set -g @agent-border "#{?#{==:#{@agent_state},blocked},#[fg=colour0#,bg=colour7#,bold] BLOCKED #[default],#{?#{==:#{@agent_state},done},#[fg=colour7#,bold] done #[default],#{?#{==:#{@agent_state},working},#[fg=colour15] working #[default],#{?#{==:#{@agent_state},idle},#[fg=colour8] idle #[default],}}}}"
+
+# The agents row (status-format[1], set in ~/.tmux.conf after TPM because
+# tmux-powerline resets status-format when it loads): one chip per agent
+# pane on the server, in session and window order, helper sessions of
+# tmuxel left out.  Same ladder as the border; the label is the name an
+# agent gave a pane it opened (tmux-pane --name), else the pane title
+# (Claude Code sets its task there), else the window name.
+
+set -g @agent-label '#{?#{@spawned_name},#{@spawned_name},#{?#{m:#{host_short}*,#{pane_title}},#{window_name},#{=/28/…:pane_title}}}'
+set -g @agent-chip '#{?#{==:#{@agent_state},blocked},#[fg=colour0#,bg=colour7#,bold] ◆ #{E:@agent-label} #[default],#{?#{==:#{@agent_state},done},#[fg=colour7#,bold]✓ #{E:@agent-label}#[default],#{?#{==:#{@agent_state},working},#[fg=colour15]● #{E:@agent-label}#[default],#{?#{==:#{@agent_state},idle},#[fg=colour8]○ #{E:@agent-label}#[default],}}}} #[fg=colour8]#{session_name}:#{window_index}#[default]   '
+set -g @agent-row '#[align=left] #{?#{S:#{?#{m:_tmuxel_*,#{session_name}},,#{W:#{P:#{@agent_state}}}}},#{S:#{?#{m:_tmuxel_*,#{session_name}},,#{W:#{P:#{?@agent_state,#{E:@agent-chip},}}}}},#[fg=colour8]no agents#[default]}'
+
+# Looking at a finished agent's pane marks it seen (tmuxel does the same
+# when its Emacs buffer is selected).
+set-hook -g pane-focus-in[70] 'if -F "#{==:#{@agent_state},done}" "set -p @agent_state idle"'
 
 # -- Message bar -------------------------------------------------------------
 #
