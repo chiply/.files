@@ -343,7 +343,9 @@ cask "font-iosevka"
 cask "font-iosevka-aile"
 cask "font-iosevka-charon"
 cask "font-iosevka-charon-mono"
-cask "font-iosevka-comfy"
+# font-iosevka-comfy: disabled by Homebrew (discontinued upstream, 2026-02);
+# its successor is font-aporetic.  zetta's iosevka-wild preset names it, so
+# a machine without it falls back to another family there.
 cask "font-iosevka-curly"
 cask "font-iosevka-curly-slab"
 cask "font-iosevka-etoile"
