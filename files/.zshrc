@@ -439,6 +439,14 @@ alias kneat="kubectl-neat"
 # tmuxinator inside vterm (nested tmux, bypasses outer session)
 alias mux='TMUX= tmuxinator start'
 
+# Lid-closed awake mode (laptop in a bag on the phone hotspot, agents
+# running).  disablesleep persists across reboots -- run sleepok after.
+if [[ "$OSTYPE" == darwin* ]]; then
+  alias awake='sudo pmset -a disablesleep 1 && echo "lid-close sleep OFF"'
+  alias sleepok='sudo pmset -a disablesleep 0 && echo "lid-close sleep ON"'
+  alias sleepstate='pmset -g | grep -i sleepdisabled'
+fi
+
 # ============================================================================
 # ENVIRONMENT
 # ============================================================================
