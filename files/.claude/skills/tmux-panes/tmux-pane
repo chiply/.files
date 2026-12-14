@@ -26,15 +26,20 @@ die() { printf 'tmux-pane: %s\n' "$1" >&2; exit "${2:-2}"; }
 self=$TMUX_PANE
 session=$(tmux display -p -t "$self" '#{session_id}') || die "cannot reach tmux" 3
 
-# Resolve a pane id or a name given at run/agent time.
+# Resolve a pane id or a name given at run/agent time.  A name means
+# this agent's own pane of that name, else (say, one the user opened)
+# the first pane of that name in the session.
 resolve() {
   local want=$1 id
   if [[ $want == %* ]]; then
     tmux display -p -t "$want" '#{pane_id}' 2>/dev/null || die "no pane $want" 1
     return
   fi
-  id=$(tmux list-panes -s -t "$session" -F '#{pane_id}	#{@spawned_name}' |
-       awk -F'\t' -v n="$want" '$2 == n { id = $1 } END { print id }')
+  id=$(tmux list-panes -s -t "$session" -F '#{pane_id}	#{@spawned_name}	#{@spawned_by}' |
+       awk -F'\t' -v n="$want" -v me="$self" '
+         $2 == n && $3 == me && !own { own = $1 }
+         $2 == n && !any { any = $1 }
+         END { print (own ? own : any) }')
   [ -n "$id" ] || die "no pane named $want" 1
   printf '%s\n' "$id"
 }
@@ -46,7 +51,8 @@ resolve() {
 # never typed, so its own text cannot satisfy a `wait'.
 open_pane() {
   local mode=$1 name=$2 cwd=$3 cmd=$4 id sh=${SHELL:-/bin/sh}
-  local argv=("$sh" -ic "$cmd"'; exec "$SHELL" -i')
+  # A newline, not `;': CMD may end in `;', `&' or a comment.
+  local argv=("$sh" -ic "$cmd"$'\n''exec "$SHELL" -i')
   case $mode in
     window) id=$(tmux new-window -d -P -F '#{pane_id}' -t "$session:" -n "$name" -c "$cwd" "${argv[@]}") ;;
     split)  id=$(tmux split-window -d -h -P -F '#{pane_id}' -t "$self" -c "$cwd" "${argv[@]}") ;;
@@ -98,7 +104,9 @@ case $cmd in
   send)
     [ $# -ge 2 ] || die "send PANE TEXT"
     id=$(resolve "$1") || exit $?; shift
-    tmux send-keys -t "$id" -l -- "$*" \; send-keys -t "$id" Enter
+    # The turn wait-agent waits for starts now.
+    tmux set -p -t "$id" @spawned_sent_at "$(date +%s)" \; \
+         send-keys -t "$id" -l -- "$*" \; send-keys -t "$id" Enter
     ;;
 
   keys)
@@ -137,13 +145,22 @@ case $cmd in
     id=$(resolve "$1") || exit $?
     secs=${2:-600}
     deadline=$(( $(date +%s) + secs ))
+    # The turn started at the last send, else when the pane was opened: a
+    # done stamped since then finished it, even one that came and went
+    # before this wait began.  idle also follows startup, so it counts
+    # only after working was seen.
+    since=$(tmux show -pqv -t "$id" @spawned_sent_at 2>/dev/null)
+    [ -n "$since" ] || since=$(tmux show -pqv -t "$id" @spawned_at 2>/dev/null)
     seen_work=0
     while :; do
       state=$(tmux show -pqv -t "$id" @agent_state 2>/dev/null)
+      at=$(tmux show -pqv -t "$id" @agent_state_at 2>/dev/null)
       [ "$state" = working ] && seen_work=1
       case $state in
         blocked) printf 'blocked\n'; exit 0 ;;
-        done|idle) [ $seen_work = 1 ] && { printf '%s\n' "$state"; exit 0; } ;;
+        done) { [ $seen_work = 1 ] || [ "${at:-0}" -ge "${since:-0}" ]; } &&
+                { printf 'done\n'; exit 0; } ;;
+        idle) [ $seen_work = 1 ] && { printf 'idle\n'; exit 0; } ;;
       esac
       tmux display -p -t "$id" '#{pane_id}' >/dev/null 2>&1 ||
         die "pane $id closed" 1

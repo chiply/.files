@@ -12,12 +12,19 @@ set -uo pipefail
 client=${1:-}
 current=$(tmux display -p ${client:+-c "$client"} '#{pane_id}' 2>/dev/null)
 
+# The next blocked pane after this one in list order (wrapping), else
+# the next done one: repeating walks through every one of them.
 target=$(tmux list-panes -a -F '#{session_name}	#{pane_id}	#{@agent_state}	#{session_id}:#{window_id}' |
   awk -F'\t' -v cur="$current" '
-    $1 ~ /^_tmuxel_/ || $2 == cur { next }
-    $3 == "blocked" && !b { b = $2 "\t" $4 }
-    $3 == "done"    && !d { d = $2 "\t" $4 }
-    END { if (b) print b; else if (d) print d }')
+    $2 == cur { pos = NR; next }
+    $1 ~ /^_tmuxel_/ { next }
+    $3 == "blocked" || $3 == "done" { st[NR] = $3; tgt[NR] = $2 "\t" $4; n = NR }
+    function pick(s,   i) {
+      for (i = pos + 1; i <= n; i++) if (st[i] == s) return tgt[i]
+      for (i = 1; i <= pos && i <= n; i++) if (st[i] == s) return tgt[i]
+      return ""
+    }
+    END { t = pick("blocked"); if (t == "") t = pick("done"); print t }')
 
 if [ -z "$target" ]; then
   tmux display-message ${client:+-c "$client"} "No agent needs you"
