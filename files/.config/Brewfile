@@ -127,6 +127,7 @@ brew "mpv" if personal
 brew "yt-dlp" if personal
 brew "zoxide"
 brew "entr"
+brew "fswatch"  # recursive file watching: Emacs' agent-diff live view
 brew "eza"
 brew "rust"
 brew "sesh"
