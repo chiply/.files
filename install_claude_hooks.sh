@@ -36,7 +36,8 @@ jq --arg cmd "$SCRIPT" --arg state "$STATE_SCRIPT" '
     | map(.hooks |= map(select((.command // "")
                                | test("claude-(notify|agent-state)\\.sh") | not)))
     | map(select((.hooks | length) > 0));
-  # claude-agent-state.sh publishes working/blocked/done on the tmux pane.
+  # claude-agent-state.sh publishes working/blocked/done on the tmux pane,
+  # and logs subagents and background commands.
   # Synchronous: one tmux call, and async runs could land out of order.
   def with_state: . + [{ hooks: [{ type: "command", command: $state }] }];
 
@@ -51,8 +52,10 @@ jq --arg cmd "$SCRIPT" --arg state "$STATE_SCRIPT" '
       + [{ hooks: [{ type: "command", command: $cmd, async: true }] }]
   | .hooks.UserPromptSubmit |= with_state
   | .hooks.Stop |= with_state
+  # SubagentStart/SubagentStop only feed its task log (subagents and
+  # background commands, read by the tmuxel sidebar).
   | reduce ("SessionStart", "SessionEnd", "PostToolUse", "Notification",
-            "StopFailure") as $e
+            "StopFailure", "SubagentStart", "SubagentStop") as $e
       (.; .hooks[$e] = ((.hooks[$e] | without_notify) | with_state))
 ' "$SETTINGS" > "$tmp"
 
