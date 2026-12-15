@@ -175,12 +175,13 @@ fi
 # those that started or ended since @agent_prompt_at, and any still
 # running.  A background task's result arrives as a prompt too
 # (<task-notification>); that one keeps the list.
+# Expanded as ${prompt[@]+...}: an empty array is unbound to bash 3.2's set -u.
 prompt=()
 [ "$event" = UserPromptSubmit ] && [ "$ntype" != notification ] &&
   prompt=(\; set -p -t "$TMUX_PANE" @agent_prompt_at "$now")
 
 tmux set -p -t "$TMUX_PANE" @agent_state "$state" \; \
      set -p -t "$TMUX_PANE" @agent_name claude \; \
-     set -p -t "$TMUX_PANE" @agent_state_at "$now" "${prompt[@]}" >/dev/null 2>&1
+     set -p -t "$TMUX_PANE" @agent_state_at "$now" ${prompt[@]+"${prompt[@]}"} >/dev/null 2>&1
 rows
 exit 0

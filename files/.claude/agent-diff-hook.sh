@@ -58,6 +58,9 @@ case "${event:-}:${tool:-}" in
   PostToolUse:Edit|PostToolUse:Write|PostToolUse:MultiEdit|PostToolUse:NotebookEdit)
     [ -n "${file:-}" ] || exit 0
     case "$file" in /*) ;; *) file="${cwd:-.}/$file" ;; esac
+    # Through symlinks (~/.tmux.conf links into ~/.files): the
+    # repository is the target's.
+    file=$(realpath "$file" 2>/dev/null || printf '%s' "$file")
     dir=$(dirname "$file") ;;
   SessionStart:*|UserPromptSubmit:*)
     [ "$event" = UserPromptSubmit ] && [ "$prompt_kind" = notification ] && exit 0
