@@ -28,9 +28,18 @@ base=$(tmux show -gqv @status-rows)
 case "$base" in [1-4]) ;; *) base=1 ;; esac
 max_rows=$((5 - base))
 
-# Unset the agent rows and give the bar back its own height.
+# Unset the agent rows and give the bar back its own height.  Not when
+# that is how it is: setting a status option, even to the value it has,
+# makes tmux repaint every client, and the resize hook runs this each
+# time a terminal opens.
 clear_rows() {
-  local r args=()
+  local r args=() set
+  set=$(tmux show -g status-format 2>/dev/null | sed -n 's/^status-format\[\([0-9]*\)\].*/\1/p')
+  if [ "$(tmux show -gv status)" = "$base" ] || { [ "$base" = 1 ] && [ "$(tmux show -gv status)" = on ]; }; then
+    local stale=
+    for r in $set; do [ "$r" -ge "$base" ] && stale=1; done
+    [ -n "$stale" ] || return 0
+  fi
   for ((r = base; r < 5; r++)); do args+=(set -gu "status-format[$r]" \;); done
   args+=(set -g status "$base")
   tmux "${args[@]}" >/dev/null 2>&1
