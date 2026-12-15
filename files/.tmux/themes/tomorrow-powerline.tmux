@@ -1,8 +1,8 @@
 # ============================================================================
 # Zetta ladder - Pane, Window & UI styles
 # ============================================================================
-# Status bar segments are handled by tmux-powerline.
-# This file covers everything else: pane borders, window bg, messages, etc.
+# Every tmux colour: the status bar, pane borders, window bg, messages,
+# menus, popups, copy mode.
 #
 # Every colour here is an ANSI SLOT, never a hex value.  Slots 0-15 are the
 # only part of the terminal's colour table that is remappable, and Emacs
@@ -38,20 +38,23 @@ setw -g window-active-style "bg=default"
 set -g pane-border-style "fg=colour0"
 set -g pane-active-border-style "fg=colour7"
 set -g pane-border-status top
-set -g pane-border-format " #[fg=colour7,bold]#{pane_index}#[default,fg=colour8] #{pane_title} #[fg=colour0]#{pane_current_command} #{?window_zoomed_flag,#[fg=colour7 bold] ZOOM ,}#{E:@agent-border}"
+# The active pane's number is an inverse pill, the others' are subtle;
+# the title is mid and the command subtle, both readable (the command
+# was colour0, a 1.5 wash: decoration, not text).  Every colour change
+# resets to default first, so no attribute leaks into the next field.
+set -g pane-border-format " #{?pane_active,#[fg=colour7#,reverse#,bold] #{pane_index} ,#[fg=colour8] #{pane_index} }#[default,fg=colour15] #{pane_title} #[default,fg=colour8]#{pane_current_command} #{?window_zoomed_flag,#[default#,fg=colour7#,bold] ZOOM ,}#[default]#{E:@agent-border}"
 
 # -- Agent state -------------------------------------------------------------
 #
 # ~/.claude/claude-agent-state.sh sets @agent_state on a coding agent's
 # pane (working / blocked / done / idle) -- the herdr/Rex "agent at a
 # glance" signal, carried by tmux options because tmux swallows the OSC
-# those tools use.  Agent states are the one place the bar uses signal
-# colours, and they come from the palette slots so every terminal theme
-# gives them its own hues: blocked is a red pill, unseen `done' green,
-# `working' yellow, `idle' (done and already looked at) grey.  Commas
-# inside a conditional branch are escaped as #, .
+# those tools use.  On the ladder, by how much it wants you: blocked is
+# an inverse pill, unseen `done' bold body ink, `working' mid, `idle'
+# (done and already looked at) subtle.  Commas inside a conditional
+# branch are escaped as #, .
 
-set -g @agent-border "#{?#{==:#{@agent_state},blocked},#[fg=colour0#,bg=colour1#,bold] BLOCKED #[default],#{?#{==:#{@agent_state},done},#[fg=colour2#,bold] done #[default],#{?#{==:#{@agent_state},working},#[fg=colour3] working #[default],#{?#{==:#{@agent_state},idle},#[fg=colour8] idle #[default],}}}}"
+set -g @agent-border "#{?#{==:#{@agent_state},blocked},#[fg=colour7#,reverse#,bold] BLOCKED #[default],#{?#{==:#{@agent_state},done},#[fg=colour7#,bold] done #[default],#{?#{==:#{@agent_state},working},#[fg=colour15] working #[default],#{?#{==:#{@agent_state},idle},#[fg=colour8] idle #[default],}}}}"
 
 # The agents rows (status-format[1..4]) are laid out by
 # ~/.tmux/scripts/agent-rows, run from ~/.tmux.conf's hooks: a format
@@ -65,18 +68,76 @@ set -g @agent-label '#{?#{@spawned_name},#{@spawned_name},#{?#{m:#{host_short}*,
 # when its Emacs buffer is selected).
 set-hook -g pane-focus-in[70] 'if -F "#{==:#{@agent_state},done}" "set -p @agent_state idle ; run-shell -b ~/.tmux/scripts/agent-rows"'
 
-# -- Message bar -------------------------------------------------------------
+# -- Status bar ------------------------------------------------------------
 #
-# Not set here.  tmux-powerline's main.tmux does
+# What tmux-powerline drew, as plain formats: tmux draws it with no
+# processes, so it costs nothing per client (every tmuxel buffer in
+# Emacs is one).  What a format cannot know -- git, the kubectl context,
+# the VPN, Spotify, the battery -- ~/.tmux/scripts/status-cache puts in
+# @sb-* options, once for the server (~/.tmux.conf runs it); an empty
+# option hides its segment.
 #
-#     tmux set-option -g message-style "$TMUX_POWERLINE_STATUS_STYLE"
+# Blocks on the ladder, stepping away from the anchor at each end (ink
+# at the outer edge, page at the inner), as the powerline theme had them:
 #
-# and TPM runs at the BOTTOM of ~/.tmux.conf, long after this file is
-# sourced, so anything set here is overwritten before it is ever drawn.
-# (The old "bg=#555555,fg=#ffffff,bold" here had been dead for the same
-# reason.)  The message bar therefore inherits the bar's own style,
-# fg=colour7 on the page, which is on the ladder already.  To reclaim it as
-# an inverse pill, set it AFTER the `run .../tpm' line, not here.
+#   left    session  ink pill     mode  mid      git  on the page
+#           k8s      subtle       vpn   wash
+#   right   pwd      wash         np    subtle   battery  mid   host  ink pill
+#
+# Each block opens with a space in its own colour, which is how the old
+# separators came out (their glyphs had been lost to spaces).
+
+set -g status-style "fg=colour7,bg=default"
+set -g status-justify centre
+set -g status-interval 5
+set -g status-left-length 100
+set -g status-right-length 120
+
+set -g status-left "\
+#[fg=colour0,bg=colour7,bold] #{?session_grouped,#{session_group},#S}:#I.#P #[nobold]\
+#[fg=colour0,bg=colour15]  #{?client_prefix,PREFIX,#{?pane_in_mode,COPY,NORMAL}} \
+#[default]#{?#{@sb-git}, #{@sb-git} ,}\
+#{?#{@sb-k8s},#[fg=colour7#,bg=colour8]  \U000F10FE #{@sb-k8s} ,}\
+#{?#{@sb-vpn},#[fg=colour7#,bg=colour0]  \U000F183E #{@sb-vpn} ,}\
+#[default] "
+
+set -g status-right "\
+#[fg=colour7,bg=colour0]  #{=/-30/…:#{s|^$HOME|~|:pane_current_path}} \
+#{?#{@sb-np},#[fg=colour7#,bg=colour8]  #{@sb-np} ,}\
+#{?#{@sb-batt},#[fg=colour0#,bg=colour15]  #{@sb-batt} ,}\
+#[fg=colour0,bg=colour7,bold]  #h "
+
+# Windows: the current one an ink pill, the rest body ink on the page.
+set -g window-status-separator ""
+set -g window-status-style "fg=colour7,bg=default"
+set -g window-status-current-style "fg=colour0,bg=colour7"
+set -g window-status-format "  #I#{?window_flags,#F,}:#W "
+set -g window-status-current-format "  #I:#W  "
+
+# -- Messages and the command prompt ---------------------------------------
+#
+# tmux's defaults are a yellow bar; tmux-powerline used to overwrite
+# them, and with it gone they would come back.  A message is an inverse
+# pill, the command prompt the reverse of that, so typing reads apart
+# from being told something.
+
+set -g message-style "fg=colour0,bg=colour7,bold"
+set -g message-command-style "fg=colour7,bg=colour0,bold"
+set -g prompt-cursor-colour colour7
+
+# -- Menus -------------------------------------------------------------------
+#
+# Mouse menus and command palettes: tmux's selected item is yellow.
+
+set -g menu-style "fg=colour7,bg=default"
+set -g menu-selected-style "fg=colour0,bg=colour7,bold"
+set -g menu-border-style "fg=colour8"
+set -g menu-border-lines rounded
+
+# -- PREFIX q pane numbers ---------------------------------------------------
+
+set -g display-panes-colour colour8
+set -g display-panes-active-colour colour7
 
 # -- Mode (copy mode highlight) ---------------------------------------------
 #
@@ -89,11 +150,14 @@ set-hook -g pane-focus-in[70] 'if -F "#{==:#{@agent_state},done}" "set -p @agent
 set -g mode-style "bg=colour15,fg=colour0,bold"
 set -g copy-mode-current-match-style "bg=colour7,fg=colour0,bold"
 set -g copy-mode-match-style "bg=colour0,fg=colour7"
+# The mark (copy mode's `X'), red by default.
+set -g copy-mode-mark-style "bg=colour0,fg=colour7,bold"
 
 # -- Popups ------------------------------------------------------------------
 
 set -g popup-style "bg=default"
-set -g popup-border-style "fg=colour0"
+# Subtle, not a wash: a colour0 border all but vanished.
+set -g popup-border-style "fg=colour8"
 set -g popup-border-lines rounded
 
 # -- Clock -------------------------------------------------------------------
