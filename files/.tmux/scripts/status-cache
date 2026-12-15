@@ -97,11 +97,12 @@ EOF
 }
 
 batt_segment() {
-  local line pct icon
+  local line pct icon low=
   line=$(pmset -g batt 2>/dev/null | grep -o '[0-9]*%; [a-zA-Z ]*' | head -1)
   pct=${line%%%*}
   if [ -z "$pct" ]; then
     set_global @sb-batt ""
+    set_global @sb-batt-low ""
     return
   fi
   case "$line" in
@@ -110,6 +111,11 @@ batt_segment() {
     *) icon=$(printf '\363\260\201\271') ;;
   esac
   set_global @sb-batt "$icon $pct%"
+  # Low and off the charger: the theme steps the segment up to ink.
+  case "$line" in
+    *"; discharging"*) [ "$pct" -le 20 ] && low=1 ;;
+  esac
+  set_global @sb-batt-low "${low:-}"
 }
 
 case "${1:-all}" in
