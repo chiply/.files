@@ -1,0 +1,95 @@
+#!/usr/bin/env bash
+# Lay the coding agents out over the status bar's rows 1-4.
+#
+# A status-format line is one format, and #{S:...} can only join every
+# agent into one long string, which tmux cuts off at the client's width.
+# So this script does the layout instead: one chip per agent pane (its
+# state, its label, session:window), packed into as many rows as the
+# narrowest client needs, at most four (tmux draws five status lines and
+# row 0 is the powerline).  It sets status-format[1..N] to the rows and
+# `status' to N+1, so the bar grows and shrinks with the agents.
+#
+# Run by ~/.claude/claude-agent-state.sh on every state change, and by
+# the tmux hooks in ~/.tmux.conf (resize, renames, exits).  Only while
+# @status-bar is on (PREFIX A); the bar is off by default.
+#
+# States are signal colours from the terminal's palette slots, so each
+# theme gives them its own red, green and yellow: blocked is a red pill,
+# done green, working yellow, idle grey.
+
+set -uo pipefail
+# Count characters, not bytes, whatever locale tmux runs us in.
+export LC_ALL=${LC_ALL:-en_US.UTF-8}
+command -v tmux >/dev/null 2>&1 || exit 0
+tmux list-sessions >/dev/null 2>&1 || exit 0
+
+max_rows=4
+
+# The bar is off unless PREFIX A turned it on (@status-bar): then
+# there is nothing to lay out, and `status' must stay off.
+[ "$(tmux show -gqv @status-bar)" = on ] || exit 0
+
+# The narrowest attached client; AGENT_ROWS_WIDTH overrides it (tests).
+width=${AGENT_ROWS_WIDTH:-$(tmux list-clients -F '#{client_width}' 2>/dev/null | sort -n | head -1)}
+case "$width" in ''|*[!0-9]*) width=120 ;; esac
+
+# One line per agent pane: state, label, session:window.  The label is
+# @agent-label from the theme (the name an agent gave the pane, else its
+# title, else the window name).  tmuxel's helper sessions are skipped:
+# they show the same panes again.
+chips=()
+lengths=()
+while IFS=$'\x1f' read -r session state label where; do
+  case "$session" in _tmuxel_*) continue ;; esac
+  [ -n "$state" ] || continue
+  # The chip text becomes part of a format: a # in it must be doubled.
+  label=${label//\#/\#\#}
+  case "$state" in
+    blocked) chip="#[fg=colour0,bg=colour1,bold] ◆ $label #[default]"; len=$((${#label} + 4)) ;;
+    done)    chip="#[fg=colour2,bold]✓ $label#[default]";               len=$((${#label} + 2)) ;;
+    working) chip="#[fg=colour3]● $label#[default]";                    len=$((${#label} + 2)) ;;
+    *)       chip="#[fg=colour8]○ $label#[default]";                    len=$((${#label} + 2)) ;;
+  esac
+  chip="$chip #[fg=colour8]$where#[default]"
+  len=$((len + 1 + ${#where}))
+  chips+=("$chip")
+  lengths+=("$len")
+done < <(tmux list-panes -a -F "#{session_name}"$'\x1f'"#{@agent_state}"$'\x1f'"#{E:@agent-label}"$'\x1f'"#{session_name}:#{window_index}" 2>/dev/null)
+
+gap=3
+rows=()
+row=" "
+used=1
+count=${#chips[@]}
+for ((i = 0; i < count; i++)); do
+  need=${lengths[i]}
+  if [ "$used" -gt 1 ] && [ $((used + need)) -gt "$width" ]; then
+    rows+=("$row")
+    if [ "${#rows[@]}" -ge "$max_rows" ]; then
+      # Out of rows: the last one says how many did not fit.
+      rest=$((count - i))
+      rows[max_rows - 1]="${rows[max_rows - 1]}#[fg=colour8]+$rest more#[default]"
+      row=""
+      break
+    fi
+    row=" "
+    used=1
+  fi
+  row="$row${chips[i]}$(printf '%*s' "$gap" '')"
+  used=$((used + need + gap))
+done
+[ -n "$row" ] && [ "$row" != " " ] && rows+=("$row")
+[ "${#rows[@]}" -eq 0 ] && rows=(" #[fg=colour8]no agents#[default]")
+
+n=${#rows[@]}
+args=()
+for ((r = 1; r <= max_rows; r++)); do
+  if [ "$r" -le "$n" ]; then
+    args+=(set -g "status-format[$r]" "#[align=left]${rows[r - 1]}" \;)
+  else
+    args+=(set -gu "status-format[$r]" \;)
+  fi
+done
+args+=(set -g status "$((n + 1))")
+tmux "${args[@]}" >/dev/null 2>&1
+exit 0

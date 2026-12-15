@@ -27,7 +27,9 @@ input=$(cat)
 # ---- one jq pass -----------------------------------------------------------
 # jq startup dominates this script's runtime, so extract every field at once
 # rather than paying for it per field.
-IFS=$'\t' read -r cwd model ctx_left cost_usd rate5h effort fast_mode session <<EOF
+# Unit separator, not a tab: tab is whitespace to `read', so an empty
+# field would vanish and shift the rest along.
+IFS=$'\x1f' read -r cwd model ctx_left cost_usd rate5h effort fast_mode session <<EOF
 $(printf '%s' "$input" | jq -r '[
     (.workspace.current_dir // .cwd // ""),
     (.model.display_name // ""),
@@ -37,7 +39,7 @@ $(printf '%s' "$input" | jq -r '[
     (.effort.level // ""),
     (.fast_mode // false),
     (.session_name // "")
-  ] | @tsv')
+  ] | map(tostring | gsub("[\u001f\n]"; " ")) | join("\u001f")')
 EOF
 [ -z "$cwd" ] && cwd="$PWD"
 
@@ -138,6 +140,23 @@ if [ -n "$session" ]; then
     session="${session:0:$SESSION_MAX}…"
   fi
   paint 90 "· ${session}"; sess_out="  ${_p}"
+fi
+
+# ---- publish on the tmux pane ---------------------------------------------
+# The status line is the one place Claude Code hands out the model,
+# effort, cost and context use, so it also sets them as pane options for
+# the tmuxel sidebar (claude-agent-state.sh sets the state itself).  One
+# tmux call, in the background, so the line never waits on it.
+if [ -n "${TMUX_PANE:-}" ] && command -v tmux >/dev/null 2>&1; then
+  ctx_used=""
+  is_num "$ctx_left" && ctx_used=$((100 - ctx_left))
+  effort_word="$effort"
+  [ "$fast_mode" = true ] && effort_word="${effort:+$effort }fast"
+  (tmux set -p -t "$TMUX_PANE" @agent_model "$model" \; \
+        set -p -t "$TMUX_PANE" @agent_effort "$effort_word" \; \
+        set -p -t "$TMUX_PANE" @agent_cost "$cost_usd" \; \
+        set -p -t "$TMUX_PANE" @agent_ctx "$ctx_used" \; \
+        set -p -t "$TMUX_PANE" @agent_session "$session" >/dev/null 2>&1 &)
 fi
 
 # ---- assemble --------------------------------------------------------------

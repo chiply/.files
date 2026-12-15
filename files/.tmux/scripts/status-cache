@@ -1,0 +1,119 @@
+#!/usr/bin/env bash
+# Fill the status bar's slow segments into tmux options, for every client.
+#
+# The bar used to be tmux-powerline, which ran a shell script per segment
+# for every client every few seconds; each tmuxel buffer in Emacs is a
+# client, so five of them kept ~90 processes a second running and pinned
+# every core.  The bar is now plain tmux formats (the theme draws it) and
+# only what a format cannot know is fetched, here, once for the server:
+#
+#   @sb-git    per session: gitmux for its active pane's directory
+#   @sb-k8s    the kubectl context
+#   @sb-vpn    the VPN interface that is up
+#   @sb-np     what Spotify is playing
+#   @sb-batt   the battery
+#
+# An empty option hides its segment.  `status-cache' refreshes all of
+# them (a loop in ~/.tmux.conf runs it every 15 seconds); `status-cache
+# git' only the git segments (hooks run it when you switch window or
+# session, so the segment follows you at once).
+
+set -uo pipefail
+export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
+command -v tmux >/dev/null 2>&1 || exit 0
+tmux list-sessions >/dev/null 2>&1 || exit 0
+
+# One run at a time: a hook firing during the loop's run just skips.
+lock="${TMPDIR:-/tmp}/tmux-status-cache-$(id -u).lock"
+mkdir "$lock" 2>/dev/null || exit 0
+trap 'rmdir "$lock" 2>/dev/null' EXIT
+
+gitmux_cfg="${XDG_CONFIG_HOME:-$HOME/.config}/gitmux/gitmux.cfg"
+
+# Set a global option only when it changed: each set redraws every client.
+set_global() {
+  [ "$(tmux show -gqv "$1")" = "$2" ] || tmux set -gq "$1" "$2"
+}
+
+git_segments() {
+  command -v gitmux >/dev/null 2>&1 || return
+  # Sessions in one directory share a run.  Plain arrays, not an
+  # associative one: macOS's /bin/bash is 3.2.
+  local paths=() texts=() sid path text i
+  while IFS=$'\t' read -r sid path; do
+    [ -n "$path" ] || continue
+    text="" i=0
+    while [ $i -lt ${#paths[@]} ] && [ "${paths[i]}" != "$path" ]; do i=$((i + 1)); done
+    if [ $i -lt ${#paths[@]} ]; then
+      text=${texts[i]}
+    else
+      if git -C "$path" rev-parse --git-dir >/dev/null 2>&1; then
+        if [ -f "$gitmux_cfg" ]; then
+          text=$(gitmux -cfg "$gitmux_cfg" "$path" 2>/dev/null)
+        else
+          text=$(gitmux "$path" 2>/dev/null)
+        fi
+      fi
+      paths+=("$path") texts+=("$text")
+    fi
+    [ "$(tmux show -qv -t "$sid" @sb-git)" = "$text" ] || tmux set -q -t "$sid" @sb-git "$text"
+  done < <(tmux list-sessions -F $'#{session_id}\t#{pane_current_path}')
+}
+
+k8s_segment() {
+  local ctx=""
+  # kubectl finds its own config (KUBECONFIG may list several files).
+  if command -v kubectl >/dev/null 2>&1; then
+    ctx=$(kubectl config current-context 2>/dev/null)
+  fi
+  set_global @sb-k8s "$ctx"
+}
+
+vpn_segment() {
+  # The first utun/tun interface with an IPv4 address, as tmux-powerline's
+  # vpn segment found it.
+  local name
+  name=$(ifconfig 2>/dev/null | awk '
+    /^[a-zA-Z0-9_-]+: flags=/ { nic = $1; sub(":", "", nic); next }
+    nic ~ /^u?tun[0-9]+$/ && /inet [0-9.]+/ { print nic; exit }')
+  set_global @sb-vpn "$name"
+}
+
+np_segment() {
+  local text=""
+  if pgrep -x Spotify >/dev/null; then  # macOS pgrep has no -q
+    text=$(osascript 2>/dev/null <<'EOF'
+tell application "Spotify"
+  if player state is playing then
+    return (artist of current track) & " - " & (name of current track)
+  end if
+end tell
+EOF
+)
+    # tmux-powerline's settings: at most 30 characters, trimmed.
+    [ ${#text} -gt 30 ] && text="${text:0:29}…"
+  fi
+  set_global @sb-np "${text:+♫ $text}"
+}
+
+batt_segment() {
+  local line pct icon
+  line=$(pmset -g batt 2>/dev/null | grep -o '[0-9]*%; [a-zA-Z ]*' | head -1)
+  pct=${line%%%*}
+  if [ -z "$pct" ]; then
+    set_global @sb-batt ""
+    return
+  fi
+  case "$line" in
+    # UTF-8 bytes: bash 3.2 does not decode \U escapes.
+    *"; charging"*|*"; charged"*|*"; finishing"*) icon=$(printf '\363\260\202\204') ;;  # plugged in
+    *) icon=$(printf '\363\260\201\271') ;;
+  esac
+  set_global @sb-batt "$icon $pct%"
+}
+
+case "${1:-all}" in
+  git) git_segments ;;
+  *) git_segments; k8s_segment; vpn_segment; np_segment; batt_segment ;;
+esac
+exit 0

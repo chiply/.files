@@ -19,6 +19,7 @@ SETTINGS="$HOME/.claude/settings.json"
 # never depends on how Claude Code chooses to invoke the command.
 SCRIPT="$HOME/.claude/claude-notify.sh"
 STATE_SCRIPT="$HOME/.claude/claude-agent-state.sh"
+DIFF_SCRIPT="$HOME/.claude/agent-diff-hook.sh"
 
 command -v jq >/dev/null || { echo "install_claude_hooks: jq not found" >&2; exit 1; }
 
@@ -28,15 +29,16 @@ mkdir -p "$(dirname "$SETTINGS")"
 tmp=$(mktemp)
 trap 'rm -f "$tmp"' EXIT
 
-jq --arg cmd "$SCRIPT" --arg state "$STATE_SCRIPT" '
+jq --arg cmd "$SCRIPT" --arg state "$STATE_SCRIPT" --arg diff "$DIFF_SCRIPT" '
   # Drop any previous entries of ours, then drop hook groups left empty,
   # so re-running is a replace rather than an append.
   def without_notify:
     (. // [])
     | map(.hooks |= map(select((.command // "")
-                               | test("claude-(notify|agent-state)\\.sh") | not)))
+                               | test("claude-(notify|agent-state)\\.sh|agent-diff-hook\\.sh") | not)))
     | map(select((.hooks | length) > 0));
-  # claude-agent-state.sh publishes working/blocked/done on the tmux pane.
+  # claude-agent-state.sh publishes working/blocked/done on the tmux pane,
+  # and logs subagents and background commands.
   # Synchronous: one tmux call, and async runs could land out of order.
   def with_state: . + [{ hooks: [{ type: "command", command: $state }] }];
 
@@ -51,13 +53,28 @@ jq --arg cmd "$SCRIPT" --arg state "$STATE_SCRIPT" '
       + [{ hooks: [{ type: "command", command: $cmd, async: true }] }]
   | .hooks.UserPromptSubmit |= with_state
   | .hooks.Stop |= with_state
+  # SubagentStart/SubagentStop only feed its task log (subagents and
+  # background commands, read by the tmuxel sidebar).
   | reduce ("SessionStart", "SessionEnd", "PostToolUse", "Notification",
-            "StopFailure") as $e
+            "StopFailure", "SubagentStart", "SubagentStop") as $e
       (.; .hooks[$e] = ((.hooks[$e] | without_notify) | with_state))
+  # agent-diff-hook.sh logs each file an agent edits, for the Emacs
+  # agent-diff; async, so it never slows the agent down.
+  # After Bash too: the files a shell command changed, found against a
+  # snapshot taken before it (PreToolUse, synchronous: it must finish
+  # before the command starts, 20-90 ms, up to ~300 ms in big trees).
+  | .hooks.PostToolUse += [{ matcher: "Edit|Write|MultiEdit|NotebookEdit|Bash",
+                             hooks: [{ type: "command", command: $diff, async: true }] }]
+  | .hooks.PreToolUse = ((.hooks.PreToolUse | without_notify)
+                         + [{ matcher: "Bash", hooks: [{ type: "command", command: $diff }] }])
+  # It also snapshots the working tree when a session starts and when
+  # you send a prompt, synchronously: before the agent edits anything.
+  | .hooks.SessionStart += [{ hooks: [{ type: "command", command: $diff }] }]
+  | .hooks.UserPromptSubmit += [{ hooks: [{ type: "command", command: $diff }] }]
 ' "$SETTINGS" > "$tmp"
 
 # Only overwrite once jq has produced valid JSON.
 jq -e . "$tmp" >/dev/null
 cat "$tmp" > "$SETTINGS"
 
-echo "install_claude_hooks: wired $SCRIPT and $STATE_SCRIPT into $SETTINGS"
+echo "install_claude_hooks: wired $SCRIPT, $STATE_SCRIPT and $DIFF_SCRIPT into $SETTINGS"
