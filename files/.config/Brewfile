@@ -12,13 +12,20 @@
 gate = lambda { |name, default| ENV.fetch("HOMEBREW_#{name}", ENV.fetch(name, default)) }
 personal = gate.call("DOTFILES_PROFILE", "personal") != "work"
 
-# Pull request CI (DOTFILES_CI_FAST, test_install.yml) installs these fonts
-# and skips the other ~240 casks of the catalogue; the weekly run and every
-# real machine get them all.
+# Pull request CI (DOTFILES_CI_FAST=t, test_install.yml) installs only what
+# bootstrap.sh itself runs; tests/brewfile-names.sh looks the others up.  A
+# pull request that changes this file, the weekly run and every real machine
+# get everything.  Add a name here when bootstrap.sh starts to use it.
 if gate.call("DOTFILES_CI_FAST", "") == "t"
-  ci_fonts = %w[font-terminess-ttf-nerd-font font-terminus font-symbols-only-nerd-font]
-  define_singleton_method(:cask) do |name, *args, **options|
-    super(name, *args, **options) unless name.start_with?("font-") && !ci_fonts.include?(name)
+  needed = %w[
+    git jq fzf tmux go node rust graphviz syncthing pyenv
+    d12frosted/emacs-plus/emacs-plus@31
+    basictex font-terminess-ttf-nerd-font
+  ]
+  [:brew, :cask].each do |kind|
+    define_singleton_method(kind) do |name, *args, **options|
+      super(name, *args, **options) if needed.include?(name)
+    end
   end
 end
 

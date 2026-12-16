@@ -14,13 +14,14 @@ export DOTFILES_PROFILE
 personal() { [ "$DOTFILES_PROFILE" != work ]; }
 echo "bootstrap: profile $DOTFILES_PROFILE"
 
-# DOTFILES_CI_FAST=t is for pull request CI only (test_install.yml): one
-# Python, a few fonts, and no upgrade of what the runner came with.  The
-# weekly run does everything, as a real machine does.
-ci_fast() { [ "${DOTFILES_CI_FAST:-}" = t ]; }
+# DOTFILES_CI_FAST is for pull request CI only (test_install.yml): one
+# Python and no upgrade of what the runner came with.  With `t' the Brewfile
+# is cut down to what this script uses as well; with `bundle' it is whole.
+# The weekly run does everything, as a real machine does.
+ci_fast() { [ -n "${DOTFILES_CI_FAST:-}" ]; }
 if ci_fast; then
-    echo "bootstrap: DOTFILES_CI_FAST, a shortened run"
-    export HOMEBREW_DOTFILES_CI_FAST=t HOMEBREW_BUNDLE_NO_UPGRADE=1
+    echo "bootstrap: DOTFILES_CI_FAST=$DOTFILES_CI_FAST, a shortened run"
+    export HOMEBREW_DOTFILES_CI_FAST="$DOTFILES_CI_FAST" HOMEBREW_BUNDLE_NO_UPGRADE=1
 fi
 
 # This script is deliberately not `set -e': many steps may fail harmlessly

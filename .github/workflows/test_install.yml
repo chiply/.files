@@ -16,7 +16,12 @@ on:
         type: choice
         options: [personal, work]
         default: personal
-  # Pull requests get a shortened run (DOTFILES_CI_FAST below).  Nothing
+      mode:
+        description: "full, or the shortened run pull requests get"
+        type: choice
+        options: [full, fast]
+        default: full
+  # Pull requests get a shortened run (the first step below).  Nothing
   # runs on the push to main after a merge: it is the tree the pull request
   # just tested.
   pull_request:
@@ -32,9 +37,29 @@ jobs:
       DOTFILES_PROFILE: ${{ inputs.profile || 'personal' }}
       # brew reads the Brewfile with a filtered environment: the mirror
       HOMEBREW_DOTFILES_PROFILE: ${{ inputs.profile || 'personal' }}
-      DOTFILES_CI_FAST: ${{ github.event_name == 'pull_request' && 't' || '' }}
-      HOMEBREW_DOTFILES_CI_FAST: ${{ github.event_name == 'pull_request' && 't' || '' }}
     steps:
+    # t: only the packages bootstrap.sh uses, the others looked up by name.
+    # bundle: the whole Brewfile, for a pull request that changes it.
+    - name: How much to install
+      env:
+        GH_TOKEN: ${{ github.token }}
+        EVENT: ${{ github.event_name }}
+        MODE: ${{ inputs.mode }}
+        PR: ${{ github.event.pull_request.number }}
+      run: |
+        fast=
+        if [ "$EVENT" = pull_request ]; then
+          files=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files" --jq '.[].filename')
+          if grep -qx 'files/.config/Brewfile' <<<"$files"; then fast=bundle; else fast=t; fi
+        elif [ "$MODE" = fast ]; then
+          fast=t
+        fi
+        echo "DOTFILES_CI_FAST=${fast:-no: a full run}"
+        if [ -n "$fast" ]; then
+          { echo "DOTFILES_CI_FAST=$fast"
+            echo "HOMEBREW_DOTFILES_CI_FAST=$fast"
+            echo "HOMEBREW_BUNDLE_NO_UPGRADE=1"; } >> "$GITHUB_ENV"
+        fi
     - uses: actions/checkout@v4
     - run: cp -a $GITHUB_WORKSPACE ~/
     - run: |
@@ -43,7 +68,6 @@ jobs:
     # step additionally asserts that every Brewfile entry for the profile
     # is present, which a bundle that only printed errors used to hide.
     - name: Every Brewfile entry installed
-      run: |
-        # An empty value would still count as set.
-        if [ "$DOTFILES_CI_FAST" = t ]; then export HOMEBREW_BUNDLE_NO_UPGRADE=1; fi
-        brew bundle check --file="$HOME/.files/files/.config/Brewfile" --verbose
+      run: brew bundle check --file="$HOME/.files/files/.config/Brewfile" --verbose
+    - name: Every Brewfile name exists
+      run: $HOME/.files/tests/brewfile-names.sh
