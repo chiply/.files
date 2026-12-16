@@ -41,6 +41,8 @@ session=$(tmux display -p -t "$self" '#{session_id}') || die "cannot reach tmux"
 # the first pane of that name in the session.
 resolve() {
   local want=$1 id
+  # Every pane without a name would match.
+  [ -n "$want" ] || die "which pane? (empty name)" 2
   if [[ $want == %* ]]; then
     tmux display -p -t "$want" '#{pane_id}' 2>/dev/null || die "no pane $want" 1
     return
@@ -82,6 +84,21 @@ no_dialog() {
   if is_agent "$1" && dialog_open "$1"; then
     die "refused: $1 is asking the user something. Tell them which window; do not answer for them" 4
   fi
+}
+
+# link KIND PANE [UNTIL]: publish a link from this agent to PANE, drawn by
+# tmuxel's sidebar until epoch second UNTIL; without UNTIL, take it away.
+# They live in @agent_links, as KIND:PANE:UNTIL words.
+link() {
+  local word kept="" now
+  now=$(date +%s)
+  for word in $(pane_opt "$self" @agent_links); do
+    case $word in "$1:$2"|"$1:$2:"*) continue ;; esac
+    [ "${word##*:}" -gt "$now" ] 2>/dev/null && kept+="$word "
+  done
+  [ -n "${3:-}" ] && kept+="$1:$2:$3"
+  if [ -n "${kept% }" ]; then tmux set -p -t "$self" @agent_links "${kept% }"
+  else tmux set -pu -t "$self" @agent_links; fi 2>/dev/null
 }
 
 # type_text ID TEXT: type TEXT, then Enter.
@@ -193,6 +210,8 @@ case $cmd in
     # The turn wait-agent waits for starts now.
     tmux set -p -t "$id" @spawned_sent_at "$(date +%s)"
     type_text "$id" "$*"
+    is_agent "$id" && link message "$id" "$(($(date +%s) + 900))"
+    exit 0
     ;;
 
   keys)
@@ -262,6 +281,9 @@ case $cmd in
     id=$(resolve "$1") || exit $?
     secs=${2:-600}
     deadline=$(( $(date +%s) + secs ))
+    link waits "$id" "$deadline"
+    trap 'link waits "$id"' EXIT
+    trap 'exit 130' INT TERM HUP
     # The turn started at the last send, else when the pane was opened: a
     # done stamped since then finished it, even one that came and went
     # before this wait began.  idle also follows startup, so it counts

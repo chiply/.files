@@ -25,9 +25,28 @@ agent ── hooks, status line ──▶ pane options ──▶ status bar, PRE
 | `@agent_tasks` | a log of subagents and background commands | `claude-agent-state.sh` |
 | `@agent_model`, `@agent_effort`, `@agent_cost`, `@agent_ctx`, `@agent_session` | model, effort, dollars, context, session name | `statusline-command.sh` |
 | `@spawned_by`, `@spawned_name`, `@spawned_kind` | which agent opened the pane, and as what | `tmux-pane` |
+| `@agent_links` | who this agent waits for or wrote to, and until when | `tmux-pane` |
 | `@agent_control` | `on`: you let agents type into this pane | you, `PREFIX C-y` |
 
 tmuxel's README, "What feeds the agents section", has the full format.
+
+## Who is connected to whom
+
+tmuxel's sidebar nests an agent under the one that started it. Other
+links are lines to the right of the agents, and take no room when there
+are none:
+
+| line | means | from |
+|---|---|---|
+| heavy, with an arrow | waits for that agent, right now | `tmux-pane wait-agent` |
+| thin, with an arrow | sent it a message in the last 15 minutes; not drawn between an agent and one it started | `tmux-pane send` |
+| faint, no arrow | both edited the same file in the last hour: they may clash | the log of `agent-diff-hook.sh` |
+
+Settings: `tmuxel-sidebar-links` (how many lines side by side, nil for
+none) in `modules/term/tmuxel.el` of `.zetta.d`, and
+`zetta-agent-diff-shared-seconds` in its `modules/tools/agent-diff.el`.
+When two agents run shell commands at the same time the hook cannot tell
+whose change it was, so such a file is not counted.
 
 ## Keys
 

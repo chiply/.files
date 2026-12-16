@@ -154,6 +154,30 @@ done
         self.assertEqual(self.pane("send", other, "hi").returncode, 0)
         self.until(other, "hi")
 
+    def test_no_name(self):
+        self.tmux("split-window", "-d", "cat")
+        for args in (("send", "", "hi"), ("keys", "", "C-c"), ("kill", "")):
+            with self.subTest(args):
+                self.assertNotEqual(self.pane(*args).returncode, 0)
+        self.assertEqual(len(self.tmux("list-panes").splitlines()), 2)
+
+    def test_links(self):
+        """Waits and messages are published while they hold."""
+        w = self.spawn()
+        links = lambda: self.tmux("show", "-pqv", "-t", self.me, "@agent_links")
+        self.pane("send", "w", "hello")
+        self.assertRegex(links(), rf"^message:{w}:\d+$")
+        env = dict(os.environ, TMUX=f"{self.sock},0,0", TMUX_PANE=self.me)
+        wait = subprocess.Popen([PANE, "wait-agent", "w", "30"], env=env, stdout=subprocess.PIPE, text=True)
+        for _ in range(50):
+            if "waits" in links():
+                break
+            time.sleep(0.1)
+        self.assertRegex(links(), rf"waits:{w}:\d+$")
+        self.tmux("set", "-p", "-t", w, "@agent_state", "blocked")
+        self.assertEqual(wait.communicate(timeout=10)[0], "blocked\n")
+        self.assertNotIn("waits", links())
+
     def test_starting_agents(self):
         for flag in ("--dangerously-skip-permissions", "--permission-mode bypassPermissions"):
             out = self.pane("agent", "--cmd", f"{self.agent} {flag}", "--", "go")

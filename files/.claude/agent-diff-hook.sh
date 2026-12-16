@@ -20,7 +20,9 @@
 #       and PostToolUse compares a snapshot after it.  A file someone
 #       else changes while the command runs is put down to the agent
 #       too; a command left running in the background is compared when
-#       it starts, so its later changes are not.
+#       it starts, so its later changes are not.  Such a line also has
+#       "start", when the command started: an edit of the same file by
+#       another agent since then makes it uncertain whose it was.
 #   {"event": "session", "tree": "<id>"}
 #       when the session starts in the repository (SessionStart; a
 #       resumed session keeps its first one)
@@ -117,9 +119,10 @@ line() {
   local json
   json=$(jq -cn --arg event "$1" --argjson at "$(date +%s)" --arg session "${session:-}" \
      --arg pane "$pane" --arg agent "$agent" --arg path "${2:-}" --arg tool "${3:-}" \
-     --arg tree "${4:-}" \
+     --arg tree "${4:-}" --arg start "${5:-}" \
      '{event: $event, session: $session, at: $at, pane: $pane, agent: $agent}
       + (if $path == "" then {} else {path: $path, tool: $tool} end)
+      + (if $start == "" then {} else {start: ($start | tonumber)} end)
       + (if $tree == "" then {} else {tree: $tree} end)' 2>/dev/null) || return 0
   lock
   printf '%s\n' "$json" >> "$log" 2>/dev/null
@@ -135,10 +138,10 @@ case "$event:$tool" in
     mkdir -p "$pending_dir" 2>/dev/null || exit 0
     # Forget snapshots whose command never reported back.
     find "$pending_dir" -type f -mmin +1440 -delete 2>/dev/null
-    tree=$(snapshot) && printf '%s\t%s\n' "$tree" "$root" > "$pending" ;;
+    tree=$(snapshot) && printf '%s\t%s\t%s\n' "$tree" "$root" "$(date +%s)" > "$pending" ;;
   PostToolUse:Bash)
     [ -f "$pending" ] || exit 0
-    IFS=$'\t' read -r before before_root < "$pending"; rm -f "$pending"
+    IFS=$'\t' read -r before before_root started < "$pending"; rm -f "$pending"
     # The command may have moved the agent (cd): compare in the
     # repository the first snapshot was of.
     if [ -n "$before_root" ] && [ "$before_root" != "$root" ]; then
@@ -150,7 +153,7 @@ case "$event:$tool" in
     [ "$before" = "$after" ] && exit 0
     git -C "$root" -c core.quotepath=off diff-tree -r --name-only --no-renames "$before" "$after" \
         2>/dev/null |
-      while IFS= read -r path; do line edit "$path" Bash; done ;;
+      while IFS= read -r path; do line edit "$path" Bash "" "${started:-}"; done ;;
   PostToolUse:*)
     real_dir=$(cd "$dir" && pwd -P) || exit 0
     rel="${real_dir#"$root"}/$(basename "$file")"
