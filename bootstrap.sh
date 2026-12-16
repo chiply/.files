@@ -14,6 +14,15 @@ export DOTFILES_PROFILE
 personal() { [ "$DOTFILES_PROFILE" != work ]; }
 echo "bootstrap: profile $DOTFILES_PROFILE"
 
+# DOTFILES_CI_FAST=t is for pull request CI only (test_install.yml): one
+# Python, a few fonts, and no upgrade of what the runner came with.  The
+# weekly run does everything, as a real machine does.
+ci_fast() { [ "${DOTFILES_CI_FAST:-}" = t ]; }
+if ci_fast; then
+    echo "bootstrap: DOTFILES_CI_FAST, a shortened run"
+    export HOMEBREW_DOTFILES_CI_FAST=t HOMEBREW_BUNDLE_NO_UPGRADE=1
+fi
+
 # This script is deliberately not `set -e': many steps may fail harmlessly
 # on a given machine.  The steps that matter record their failure here
 # and the script exits 1 at the end, so CI and setup-work-machine.sh see
@@ -50,7 +59,7 @@ if [ -x /opt/homebrew/bin/brew ]; then eval "$(/opt/homebrew/bin/brew shellenv)"
 elif [ -x /usr/local/bin/brew ]; then eval "$(/usr/local/bin/brew shellenv)"
 else echo "bootstrap: Homebrew did not install; stopping" >&2; exit 1; fi
 brew update
-brew upgrade
+ci_fast || brew upgrade
 
 
 # sync dot files
@@ -64,9 +73,11 @@ command -v pyenv >/dev/null || export PATH="$PYENV_ROOT/bin:$PATH"
 eval "$(pyenv init -)"
 
 # only install if the versions don't already exist
-pyenv install -s 3.10.0
-pyenv install -s 3.11.6
-pyenv install -s 3.11.9
+if ! ci_fast; then
+    pyenv install -s 3.10.0
+    pyenv install -s 3.11.6
+    pyenv install -s 3.11.9
+fi
 pyenv install -s 3.12.7
 pyenv local
 

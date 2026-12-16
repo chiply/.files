@@ -23,17 +23,29 @@ unset), fall back to your usual tools and say so.
 | Command | What it does |
 |---|---|
 | `run [--split\|--vsplit] [--name N] [--cwd D] -- 'CMD'` | Open a pane running CMD; prints the pane id |
-| `agent [--name N] [--cwd D] [--cmd claude] -- 'PROMPT'` | Open a pane running a new agent with PROMPT |
+| `agent [--name N] [--cwd D] [--cmd claude] [--model M] [--effort E] -- 'PROMPT'` | Open a pane running a new agent with PROMPT |
 | `wait PANE REGEX [SECS]` | Block until the output matches (default 60s); prints the matching line |
 | `wait-agent PANE [SECS]` | Block until a sub-agent finishes (`done`) or needs the user (`blocked`) |
 | `capture PANE [LINES]` | Print the last LINES lines of output (default 100) |
+| `effort PANE LEVEL` | Set a Claude agent's effort, for its session only |
 | `send PANE TEXT` | Type TEXT and press Enter |
 | `keys PANE KEY...` | Send raw keys, e.g. `C-c` to stop a server |
 | `list [--all]` | The panes you opened (`--all`: the whole session) |
 | `kill PANE` | Close a pane you opened (refuses anyone else's) |
 
 PANE is the id that `run`/`agent` printed (`%12`) or the `--name` you
-gave it. Exit codes: 0 ok, 1 timeout or not found, 2 usage, 3 not in tmux.
+gave it. Exit codes: 0 ok, 1 timeout or not found, 2 usage, 3 not in
+tmux, 4 refused.
+
+## What it refuses
+
+`send`, `keys` and `effort` type only into panes you opened, and never
+into an agent that is asking the user something: Enter there would
+approve it in their name. Exit code 4 means the decision is the user's.
+Tell them which window and what it wants; they can let you into a pane
+with PREFIX C-y. Do not use `tmux send-keys` instead: a hook blocks it,
+and for the same reason. To test something against tmux, use a server of
+your own (`tmux -L NAME`).
 
 ## How to use it well
 
@@ -71,6 +83,9 @@ in its own window with your prompt. It reports `working`, `blocked` and
    - `blocked`: it is waiting for a permission or a question. Tell the
      user which window needs them; do not answer on their behalf.
 4. Follow up with `send reviewer 'text'`, then `wait-agent` again.
+
+To lead workers on other models, check their work and escalate, see the
+`agent-supervisor` skill.
 
 Start several sub-agents only when the work is genuinely independent, and
 tell the user how many windows you opened.

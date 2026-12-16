@@ -1,4 +1,6 @@
 # Tmux Setup
+
+For coding agents in tmux, see [TMUX-AGENTS.md](TMUX-AGENTS.md).
     
 ## Terminal & Display
 

@@ -2,11 +2,13 @@ name: Bootstrap
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
+  # A newer push to a pull request makes the run before it pointless.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 on:
   workflow_dispatch:
     inputs:
-      # The bootstrap runs on every push and PR with the personal profile;
+      # The bootstrap runs on every PR with the personal profile;
       # the work profile is exercised by hand from here (WP-F9), not as a
       # second matrix entry (a full macOS bootstrap per PR is billed).
       profile:
@@ -14,10 +16,14 @@ on:
         type: choice
         options: [personal, work]
         default: personal
+  # Pull requests get a shortened run (DOTFILES_CI_FAST below).  Nothing
+  # runs on the push to main after a merge: it is the tree the pull request
+  # just tested.
   pull_request:
-  push:
-    branches:
-      - main
+  # The whole thing, every font and Python included, once a week: it also
+  # finds what broke upstream with no change here.
+  schedule:
+    - cron: "0 7 * * 1"  # Mondays 07:00 UTC
 
 jobs:
   bootstrap:
@@ -26,6 +32,8 @@ jobs:
       DOTFILES_PROFILE: ${{ inputs.profile || 'personal' }}
       # brew reads the Brewfile with a filtered environment: the mirror
       HOMEBREW_DOTFILES_PROFILE: ${{ inputs.profile || 'personal' }}
+      DOTFILES_CI_FAST: ${{ github.event_name == 'pull_request' && 't' || '' }}
+      HOMEBREW_DOTFILES_CI_FAST: ${{ github.event_name == 'pull_request' && 't' || '' }}
     steps:
     - uses: actions/checkout@v4
     - run: cp -a $GITHUB_WORKSPACE ~/
@@ -35,4 +43,7 @@ jobs:
     # step additionally asserts that every Brewfile entry for the profile
     # is present, which a bundle that only printed errors used to hide.
     - name: Every Brewfile entry installed
-      run: brew bundle check --file=$HOME/.files/files/.config/Brewfile --verbose
+      run: |
+        # An empty value would still count as set.
+        if [ "$DOTFILES_CI_FAST" = t ]; then export HOMEBREW_BUNDLE_NO_UPGRADE=1; fi
+        brew bundle check --file="$HOME/.files/files/.config/Brewfile" --verbose

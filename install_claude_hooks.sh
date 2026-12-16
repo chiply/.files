@@ -20,6 +20,7 @@ SETTINGS="$HOME/.claude/settings.json"
 SCRIPT="$HOME/.claude/claude-notify.sh"
 STATE_SCRIPT="$HOME/.claude/claude-agent-state.sh"
 DIFF_SCRIPT="$HOME/.claude/agent-diff-hook.sh"
+GUARD_SCRIPT="$HOME/.claude/claude-tmux-guard.sh"
 
 command -v jq >/dev/null || { echo "install_claude_hooks: jq not found" >&2; exit 1; }
 
@@ -29,13 +30,14 @@ mkdir -p "$(dirname "$SETTINGS")"
 tmp=$(mktemp)
 trap 'rm -f "$tmp"' EXIT
 
-jq --arg cmd "$SCRIPT" --arg state "$STATE_SCRIPT" --arg diff "$DIFF_SCRIPT" '
+jq --arg cmd "$SCRIPT" --arg state "$STATE_SCRIPT" --arg diff "$DIFF_SCRIPT" \
+   --arg guard "$GUARD_SCRIPT" '
   # Drop any previous entries of ours, then drop hook groups left empty,
   # so re-running is a replace rather than an append.
   def without_notify:
     (. // [])
     | map(.hooks |= map(select((.command // "")
-                               | test("claude-(notify|agent-state)\\.sh|agent-diff-hook\\.sh") | not)))
+                               | test("claude-(notify|agent-state|tmux-guard)\\.sh|agent-diff-hook\\.sh") | not)))
     | map(select((.hooks | length) > 0));
   # claude-agent-state.sh publishes working/blocked/done on the tmux pane,
   # and logs subagents and background commands.
@@ -66,7 +68,9 @@ jq --arg cmd "$SCRIPT" --arg state "$STATE_SCRIPT" --arg diff "$DIFF_SCRIPT" '
   | .hooks.PostToolUse += [{ matcher: "Edit|Write|MultiEdit|NotebookEdit|Bash",
                              hooks: [{ type: "command", command: $diff, async: true }] }]
   | .hooks.PreToolUse = ((.hooks.PreToolUse | without_notify)
-                         + [{ matcher: "Bash", hooks: [{ type: "command", command: $diff }] }])
+                         + [{ matcher: "Bash", hooks: [{ type: "command", command: $diff }] }]
+                         # Keeps one agent from typing into the pane of another.
+                         + [{ matcher: "Bash", hooks: [{ type: "command", command: $guard }] }])
   # It also snapshots the working tree when a session starts and when
   # you send a prompt, synchronously: before the agent edits anything.
   | .hooks.SessionStart += [{ hooks: [{ type: "command", command: $diff }] }]
@@ -77,4 +81,4 @@ jq --arg cmd "$SCRIPT" --arg state "$STATE_SCRIPT" --arg diff "$DIFF_SCRIPT" '
 jq -e . "$tmp" >/dev/null
 cat "$tmp" > "$SETTINGS"
 
-echo "install_claude_hooks: wired $SCRIPT, $STATE_SCRIPT and $DIFF_SCRIPT into $SETTINGS"
+echo "install_claude_hooks: wired $SCRIPT, $STATE_SCRIPT, $DIFF_SCRIPT and $GUARD_SCRIPT into $SETTINGS"

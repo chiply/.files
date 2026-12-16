@@ -6,17 +6,27 @@
 # @spawned_by=<agent pane> so `list' and `kill' stay within its own.
 #
 #   tmux-pane run   [--split|--vsplit] [--name N] [--cwd D] -- 'CMD'
-#   tmux-pane agent [--split|--vsplit] [--name N] [--cwd D] [--cmd claude] -- 'PROMPT'
+#   tmux-pane agent [--split|--vsplit] [--name N] [--cwd D] [--cmd claude]
+#                   [--model M] [--effort E] -- 'PROMPT'
 #   tmux-pane send  PANE TEXT            type TEXT, then Enter
 #   tmux-pane keys  PANE KEY...          raw keys, e.g. C-c
 #   tmux-pane capture PANE [LINES]       last LINES of output (default 100)
 #   tmux-pane wait  PANE REGEX [SECS]    until output matches (default 60s)
 #   tmux-pane wait-agent PANE [SECS]     until the agent is done/blocked
+#   tmux-pane effort PANE LEVEL          a Claude agent's effort, this session only
 #   tmux-pane list  [--all]              panes this agent opened
 #   tmux-pane kill  PANE                 close a pane this agent opened
 #
 # PANE is a pane id (%N) as printed by run/agent, or a NAME given there.
-# Exit codes: 0 ok, 1 timeout / not found, 2 usage, 3 not in tmux.
+# Exit codes: 0 ok, 1 timeout / not found, 2 usage, 3 not in tmux,
+# 4 refused: the user decides this one.
+#
+# What is refused: typing into a pane this agent did not open, unless the
+# user allowed it (PREFIX C-y sets @agent_control on the pane); typing
+# into an agent that shows a dialog, where Enter would answer it for the
+# user; and starting an agent with its permission checks off, unless the
+# user set the global option @agent_bypass.  claude-tmux-guard.sh, a
+# hook, keeps Claude from going round this with tmux itself.
 
 set -uo pipefail
 
@@ -31,6 +41,8 @@ session=$(tmux display -p -t "$self" '#{session_id}') || die "cannot reach tmux"
 # the first pane of that name in the session.
 resolve() {
   local want=$1 id
+  # Every pane without a name would match.
+  [ -n "$want" ] || die "which pane? (empty name)" 2
   if [[ $want == %* ]]; then
     tmux display -p -t "$want" '#{pane_id}' 2>/dev/null || die "no pane $want" 1
     return
@@ -42,6 +54,67 @@ resolve() {
          END { print (own ? own : any) }')
   [ -n "$id" ] || die "no pane named $want" 1
   printf '%s\n' "$id"
+}
+
+pane_opt() { tmux show -pqv -t "$1" "$2" 2>/dev/null; }
+
+# The last lines on screen of pane $1, blank ones left out.
+bottom() { tmux capture-pane -p -t "$1" 2>/dev/null | grep '[^[:space:]]' | tail -n "$2"; }
+
+is_agent() {
+  [ "$(pane_opt "$1" @spawned_kind)" = agent ] || [ -n "$(pane_opt "$1" @agent_state)" ]
+}
+
+# Whether agent pane $1 shows a dialog: a permission, a question, whether
+# to trust a folder.  Read from the screen: @agent_state goes on saying
+# `working' for some 5 s after a permission prompt appears.
+dialog_open() {
+  [ "$(pane_opt "$1" @agent_state)" = blocked ] ||
+    bottom "$1" 10 | grep -qiE '(❯|›|>) *1\. |enter to (confirm|select|save)|esc to cancel|\[y/n\]|\(y/n\)'
+}
+
+# Die unless this agent may type into pane $1.
+may_type() {
+  [ "$1" != "$self" ] || die "that is your own pane" 4
+  [ "$(pane_opt "$1" @spawned_by)" = "$self" ] || [ "$(pane_opt "$1" @agent_control)" = on ] ||
+    die "refused: you did not open $1. Only the user can allow it, with PREFIX C-y in that pane; ask them" 4
+}
+
+no_dialog() {
+  if is_agent "$1" && dialog_open "$1"; then
+    die "refused: $1 is asking the user something. Tell them which window; do not answer for them" 4
+  fi
+}
+
+# link KIND PANE [UNTIL]: publish a link from this agent to PANE, drawn by
+# tmuxel's sidebar until epoch second UNTIL; without UNTIL, take it away.
+# They live in @agent_links, as KIND:PANE:UNTIL words.
+link() {
+  local word kept="" now
+  now=$(date +%s)
+  for word in $(pane_opt "$self" @agent_links); do
+    case $word in "$1:$2"|"$1:$2:"*) continue ;; esac
+    [ "${word##*:}" -gt "$now" ] 2>/dev/null && kept+="$word "
+  done
+  [ -n "${3:-}" ] && kept+="$1:$2:$3"
+  if [ -n "${kept% }" ]; then tmux set -p -t "$self" @agent_links "${kept% }"
+  else tmux set -pu -t "$self" @agent_links; fi 2>/dev/null
+}
+
+# type_text ID TEXT: type TEXT, then Enter.
+type_text() {
+  local id=$1 text=$2 buf="tmux-pane-$$"
+  no_dialog "$id"
+  if [[ $text == *$'\n'* ]]; then
+    # Bracketed, so that its newlines do not submit it piecemeal.
+    tmux set-buffer -b "$buf" -- "$text" \; paste-buffer -p -d -b "$buf" -t "$id"
+  else
+    tmux send-keys -t "$id" -l -- "$text"
+  fi
+  sleep 0.3
+  # A dialog can have opened meanwhile; Enter would answer it.
+  no_dialog "$id"
+  tmux send-keys -t "$id" Enter
 }
 
 # open_pane MODE NAME CWD CMD: a detached pane running CMD; prints its id.
@@ -67,7 +140,7 @@ open_pane() {
 }
 
 parse_open_flags() {
-  mode=window name="" cwd=$PWD agent_cmd=claude
+  mode=window name="" cwd=$PWD agent_cmd=claude model="" effort=""
   while [ $# -gt 0 ]; do
     case $1 in
       --split)  mode=split ;;
@@ -76,6 +149,8 @@ parse_open_flags() {
       --name)   name=${2:?--name needs a value}; shift ;;
       --cwd)    cwd=${2:?--cwd needs a value}; shift ;;
       --cmd)    agent_cmd=${2:?--cmd needs a value}; shift ;;
+      --model)  model=${2:?--model needs a value}; shift ;;
+      --effort) effort=${2:?--effort needs a value}; shift ;;
       --)       shift; break ;;
       *)        break ;;
     esac
@@ -97,22 +172,83 @@ case $cmd in
     parse_open_flags "$@"
     [ -n "$rest" ] || die "agent: no prompt"
     [ -n "$name" ] || name=agent
+    # One level only: agents starting agents that start agents run up a
+    # bill nobody is watching.
+    [ "$(pane_opt "$self" @spawned_kind)" != agent ] ||
+      die "refused: you were started by another agent, so you cannot start more. Report back instead" 4
+    if [[ $agent_cmd =~ dangerously|bypassPermissions|yolo ]] &&
+       [ "$(tmux show -gqv @agent_bypass)" != on ]; then
+      die "refused: that starts an agent without permission checks; only the user can decide that" 4
+    fi
+    # Flags for this session; /model and /effort would change the user's
+    # defaults as well.
+    case ${agent_cmd%% *} in
+      claude|*/claude)
+        [ -n "$model" ]  && agent_cmd+=" --model $(printf '%q' "$model")"
+        [ -n "$effort" ] && agent_cmd+=" --effort $(printf '%q' "$effort")" ;;
+      codex|*/codex)
+        [ -n "$model" ]  && agent_cmd+=" -m $(printf '%q' "$model")"
+        [ -n "$effort" ] && agent_cmd+=" -c model_reasoning_effort=$(printf '%q' "$effort")" ;;
+      *) [ -z "$model$effort" ] ||
+           die "--model and --effort are for claude and codex; put the flags in --cmd" ;;
+    esac
     # Its own pane, so its hooks publish its own @agent_state.
-    open_pane "$mode" "$name" "$cwd" "$agent_cmd $(printf '%q' "$rest")"
+    id=$(open_pane "$mode" "$name" "$cwd" "$agent_cmd $(printf '%q' "$rest")") || exit $?
+    tmux set -p -t "$id" @spawned_kind agent
+    printf '%s\n' "$id"
     ;;
 
   send)
     [ $# -ge 2 ] || die "send PANE TEXT"
     id=$(resolve "$1") || exit $?; shift
+    may_type "$id"
+    no_dialog "$id"
+    # These write the user's defaults for every new session.
+    if is_agent "$id" && [[ $* =~ ^[[:space:]]*/(model|effort|config|permissions)([[:space:]]|$) ]]; then
+      die "refused: /${BASH_REMATCH[1]} changes the user's own settings. Use \`effort', or start a new agent with --model" 4
+    fi
     # The turn wait-agent waits for starts now.
-    tmux set -p -t "$id" @spawned_sent_at "$(date +%s)" \; \
-         send-keys -t "$id" -l -- "$*" \; send-keys -t "$id" Enter
+    tmux set -p -t "$id" @spawned_sent_at "$(date +%s)"
+    type_text "$id" "$*"
+    is_agent "$id" && link message "$id" "$(($(date +%s) + 900))"
+    exit 0
     ;;
 
   keys)
     [ $# -ge 2 ] || die "keys PANE KEY..."
     id=$(resolve "$1") || exit $?; shift
+    may_type "$id"
+    # Out of a dialog is fine, through it is not.
+    case "$*" in C-c|Escape) ;; *) no_dialog "$id" ;; esac
     tmux send-keys -t "$id" "$@"
+    ;;
+
+  effort)
+    [ $# -eq 2 ] || die "effort PANE low|medium|high|xhigh|max"
+    id=$(resolve "$1") || exit $?
+    level=$2 steps=0
+    for l in low medium high xhigh max; do [ "$l" = "$level" ] && break; steps=$((steps + 1)); done
+    [ $steps -lt 5 ] || die "effort: no level $level (low, medium, high, xhigh, max)"
+    may_type "$id"
+    case $(pane_opt "$id" @agent_state) in
+      idle|done) ;;
+      *) die "effort: $id is busy; wait-agent first" 1 ;;
+    esac
+    # Claude Code's slider: `/effort LEVEL' would save the level as the
+    # default, while `s' in the slider keeps it to the session.
+    type_text "$id" /effort
+    for _ in 1 2 3 4 5 6 7 8 9 10; do
+      sleep 0.3
+      bottom "$id" 12 | grep -q 's to use this session only' && break
+    done
+    bottom "$id" 12 | grep -q 's to use this session only' ||
+      { tmux send-keys -t "$id" Escape; die "effort: no effort slider in $id" 1; }
+    for _ in 1 2 3 4 5; do tmux send-keys -t "$id" Left; sleep 0.1; done
+    for ((i = 0; i < steps; i++)); do tmux send-keys -t "$id" Right; sleep 0.1; done
+    tmux send-keys -t "$id" s
+    sleep 1
+    bottom "$id" 12 | grep -oE 'Set effort level to [a-z]+ \(this session only\)' | tail -1 |
+      grep " $level " || die "effort: could not set $level; look at $id" 1
     ;;
 
   capture)
@@ -145,6 +281,9 @@ case $cmd in
     id=$(resolve "$1") || exit $?
     secs=${2:-600}
     deadline=$(( $(date +%s) + secs ))
+    link waits "$id" "$deadline"
+    trap 'link waits "$id"' EXIT
+    trap 'exit 130' INT TERM HUP
     # The turn started at the last send, else when the pane was opened: a
     # done stamped since then finished it, even one that came and went
     # before this wait began.  idle also follows startup, so it counts
@@ -172,9 +311,9 @@ case $cmd in
   list)
     filter='#{==:#{@spawned_by},'"$self"'}'
     [ "${1:-}" = --all ] && filter=1
-    printf 'PANE\tAT\tNAME\tRUNNING\tAGENT\n'
+    printf 'PANE\tAT\tNAME\tRUNNING\tAGENT\tMODEL\tEFFORT\tCTX%%\tCOST$\n'
     tmux list-panes -s -t "$session" -f "$filter" \
-      -F '#{pane_id}	#{window_index}.#{pane_index}	#{?#{@spawned_name},#{@spawned_name},#{pane_title}}	#{pane_current_command}	#{@agent_state}'
+      -F '#{pane_id}	#{window_index}.#{pane_index}	#{?#{@spawned_name},#{@spawned_name},#{pane_title}}	#{pane_current_command}	#{@agent_state}	#{@agent_model}	#{@agent_effort}	#{@agent_ctx}	#{@agent_cost}'
     ;;
 
   kill)
@@ -186,7 +325,7 @@ case $cmd in
     ;;
 
   ""|-h|--help|help)
-    sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,31p' "$0" | sed 's/^# \{0,1\}//'
     ;;
 
   *) die "unknown command: $cmd (try --help)" ;;
