@@ -12,6 +12,7 @@
 #   @agent_tasks     a JSON-lines log of this session's subagents and
 #                    background commands (see "Tasks" below)
 #   @agent_tasks_at  epoch seconds of the last line written to it
+#   @agent_transcript  the session's transcript (tmuxel-to-org reads it)
 #   @agent_prompt_at epoch seconds of your last prompt: the sidebar shows
 #                    that prompt's tasks and any still running
 #
@@ -54,7 +55,7 @@ now=$(date +%s)
 
 # One jq pass: the event, the notification type, the session id and,
 # when the event starts or ends a task, that task's log line.
-{ IFS= read -r event; IFS= read -r ntype; IFS= read -r session; IFS= read -r task; } < <(
+{ IFS= read -r event; IFS= read -r ntype; IFS= read -r session; IFS= read -r transcript; IFS= read -r task; } < <(
   jq -r --argjson now "$now" '
     def reply: (.tool_response // "" | if type == "string" then . else tojson end);
     def grab($re): [match($re).captures[0].string][0];
@@ -65,6 +66,7 @@ now=$(date +%s)
         and (.prompt // "" | test("^\\s*<(task-notification|system-reminder)"))
      then "notification" else (.notification_type // "") end),
     (.session_id // ""),
+    (.transcript_path // ""),
     ((if .hook_event_name == "SubagentStart" then
         {id: .agent_id, kind: "agent", type: .agent_type, status: "running", at: $now,
          path: ((.transcript_path // "" | sub("\\.jsonl$"; "")) + "/subagents/agent-" + .agent_id + ".jsonl")}
@@ -156,6 +158,7 @@ case "$event" in
     tmux set -pu -t "$TMUX_PANE" @agent_state \; \
          set -pu -t "$TMUX_PANE" @agent_name \; \
          set -pu -t "$TMUX_PANE" @agent_state_at \; \
+         set -pu -t "$TMUX_PANE" @agent_transcript \; \
          set -pu -t "$TMUX_PANE" @agent_tasks \; \
          set -pu -t "$TMUX_PANE" @agent_tasks_at \; \
          set -pu -t "$TMUX_PANE" @agent_prompt_at >/dev/null 2>&1
@@ -179,6 +182,8 @@ fi
 prompt=()
 [ "$event" = UserPromptSubmit ] && [ "$ntype" != notification ] &&
   prompt=(\; set -p -t "$TMUX_PANE" @agent_prompt_at "$now")
+
+[ -n "$transcript" ] && prompt+=(\; set -p -t "$TMUX_PANE" @agent_transcript "$transcript")
 
 tmux set -p -t "$TMUX_PANE" @agent_state "$state" \; \
      set -p -t "$TMUX_PANE" @agent_name claude \; \
