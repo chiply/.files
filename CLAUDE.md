@@ -24,7 +24,7 @@ Personal dotfiles repository for bootstrapping macOS development environments.
 
 ### Other Directories
 
-- `.github/` - GitHub workflows (`test_install.yml` runs the bootstrap on macos-latest: shortened (`DOTFILES_CI_FAST`) on pull requests, in full every week and on manual dispatch, which has a `profile` input; `hub-ci.yml` lints the hub scripts)
+- `.github/` - GitHub workflows (`test_install.yml` runs the bootstrap on macos-latest: on pull requests shortened (`DOTFILES_CI_FAST`: only the packages `bootstrap.sh` uses, the others looked up by `tests/brewfile-names.sh`; the whole Brewfile when the pull request changes it), in full every week and on manual dispatch, which has `profile` and `mode` inputs; `hub-ci.yml` lints the hub scripts)
 
 ## Profiles
 
