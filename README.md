@@ -138,7 +138,7 @@ If any of that isn't what you want, read through `bootstrap.sh` (it's a single l
 
 - **Packages**: edit `files/.config/Brewfile` and re-run `brew bundle --file=files/.config/Brewfile`
 - **Shell**: `files/.zshrc` is the entry point; aliases live in `files/.aliases/`
-- **Tmux**: `files/.tmux.conf`, themes under `files/.tmux/themes/`. Notes on the setup are in [TMUX.md](TMUX.md).
+- **Tmux**: `files/.tmux.conf`, themes under `files/.tmux/themes/`. Notes on the setup are in [TMUX.md](TMUX.md); coding agents in tmux, the skills that drive them and the guard on them are in [TMUX-AGENTS.md](TMUX-AGENTS.md).
 - **Tmuxinator projects**: `files/.config/tmuxinator/*.yml`
 
 ### Forking

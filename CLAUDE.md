@@ -12,6 +12,7 @@ Personal dotfiles repository for bootstrapping macOS development environments.
 ├── profiles/work.exclude     # files/ paths the work profile never links
 ├── install_emacs_distros.sh  # Emacs installation script (INCLUDE_OTHER_DISTROS)
 ├── install_claude_hooks.sh   # Merge Claude Code notification hooks into ~/.claude/settings.json
+├── TMUX-AGENTS.md            # Coding agents in tmux: the data, the skills, the guard
 ├── .githooks/pre-commit      # gitleaks over the staged changes (git config core.hooksPath .githooks)
 ├── hub/                      # the kb-hub VPS (Linux; its own bootstrap)
 ├── files/                    # Dotfiles to be symlinked to ~/
