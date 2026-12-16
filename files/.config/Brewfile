@@ -12,6 +12,16 @@
 gate = lambda { |name, default| ENV.fetch("HOMEBREW_#{name}", ENV.fetch(name, default)) }
 personal = gate.call("DOTFILES_PROFILE", "personal") != "work"
 
+# Pull request CI (DOTFILES_CI_FAST, test_install.yml) installs these fonts
+# and skips the other ~240 casks of the catalogue; the weekly run and every
+# real machine get them all.
+if gate.call("DOTFILES_CI_FAST", "") == "t"
+  ci_fonts = %w[font-terminess-ttf-nerd-font font-terminus font-symbols-only-nerd-font]
+  define_singleton_method(:cask) do |name, *args, **options|
+    super(name, *args, **options) unless name.start_with?("font-") && !ci_fonts.include?(name)
+  end
+end
+
 tap "felixkratz/formulae"
 tap "d12frosted/emacs-plus"
 # homebrew/core, homebrew/cask and homebrew/bundle are built into Homebrew
