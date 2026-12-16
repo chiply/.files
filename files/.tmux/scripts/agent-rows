@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
-# Lay the coding agents out over the status bar's rows 1-4.
+# Lay the coding agents out below the status bar's own rows.
 #
 # A status-format line is one format, and #{S:...} can only join every
 # agent into one long string, which tmux cuts off at the client's width.
 # So this script does the layout instead: one chip per agent pane (its
 # state, its label, session:window), packed into as many rows as the
-# narrowest client needs, at most four (tmux draws five status lines and
-# row 0 is the powerline).  It sets status-format[1..N] to the rows and
-# `status' to N+1, so the bar grows and shrinks with the agents.
+# narrowest client needs, in the rows tmux has left: it draws five status
+# lines and the theme's own are the first @status-rows of them.  It sets
+# the rows after those and `status' to their sum, so the bar grows and
+# shrinks with the agents; with the bar off it takes them away again.
 #
 # Run by ~/.claude/claude-agent-state.sh on every state change, and by
 # the tmux hooks in ~/.tmux.conf (resize, renames, exits).  Only while
@@ -23,11 +24,29 @@ export LC_ALL=${LC_ALL:-en_US.UTF-8}
 command -v tmux >/dev/null 2>&1 || exit 0
 tmux list-sessions >/dev/null 2>&1 || exit 0
 
-max_rows=4
+base=$(tmux show -gqv @status-rows)
+case "$base" in [1-4]) ;; *) base=1 ;; esac
+max_rows=$((5 - base))
 
-# The bar is off unless PREFIX A turned it on (@status-bar): then
-# there is nothing to lay out, and `status' must stay off.
-[ "$(tmux show -gqv @status-bar)" = on ] || exit 0
+# Unset the agent rows and give the bar back its own height.  Not when
+# that is how it is: setting a status option, even to the value it has,
+# makes tmux repaint every client, and the resize hook runs this each
+# time a terminal opens.
+clear_rows() {
+  local r args=() set
+  set=$(tmux show -g status-format 2>/dev/null | sed -n 's/^status-format\[\([0-9]*\)\].*/\1/p')
+  if [ "$(tmux show -gv status)" = "$base" ] || { [ "$base" = 1 ] && [ "$(tmux show -gv status)" = on ]; }; then
+    local stale=
+    for r in $set; do [ "$r" -ge "$base" ] && stale=1; done
+    [ -n "$stale" ] || return 0
+  fi
+  for ((r = base; r < 5; r++)); do args+=(set -gu "status-format[$r]" \;); done
+  args+=(set -g status "$base")
+  tmux "${args[@]}" >/dev/null 2>&1
+}
+
+# The agent rows are off unless PREFIX A turned them on (@status-bar).
+[ "$(tmux show -gqv @status-bar)" = on ] || { clear_rows; exit 0; }
 
 # The narrowest attached client; AGENT_ROWS_WIDTH overrides it (tests).
 width=${AGENT_ROWS_WIDTH:-$(tmux list-clients -F '#{client_width}' 2>/dev/null | sort -n | head -1)}
@@ -85,11 +104,11 @@ n=${#rows[@]}
 args=()
 for ((r = 1; r <= max_rows; r++)); do
   if [ "$r" -le "$n" ]; then
-    args+=(set -g "status-format[$r]" "#[align=left]${rows[r - 1]}" \;)
+    args+=(set -g "status-format[$((base + r - 1))]" "#[align=left]${rows[r - 1]}" \;)
   else
-    args+=(set -gu "status-format[$r]" \;)
+    args+=(set -gu "status-format[$((base + r - 1))]" \;)
   fi
 done
-args+=(set -g status "$((n + 1))")
+args+=(set -g status "$((base + n))")
 tmux "${args[@]}" >/dev/null 2>&1
 exit 0
