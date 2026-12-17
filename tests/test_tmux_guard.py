@@ -53,6 +53,29 @@ DENIED = [
 ]
 
 
+# Claude Code's input box, as far as tmux-pane reads it.
+BOX = """#!/usr/bin/env python3
+import os, re, sys, tty
+tty.setraw(0)
+sent, text, left = [], "", NEWLINES
+os.write(1, b"\\x1b[?2004h")
+while True:
+    rule = "─" * 60
+    out = ["SENT %d" % len(sent)] + ["❯ " + s for s in sent] + [rule, "❯ " + text, rule, "  footer y"]
+    os.write(1, ("\\x1b[H\\x1b[2J" + "\\n".join(out).replace("\\n", "\\r\\n")).encode())
+    for part in re.findall("\\x1b\\\\[200~.*?\\x1b\\\\[201~|.", os.read(0, 65536).decode(), re.S):
+        if part.startswith("\\x1b[200~"):
+            text += part[6:-6].replace("\\r", "\\n")
+        elif part != "\\r":
+            text += part
+        elif left:
+            text, left = text + "\\n", left - 1
+        elif text.strip():
+            sent.append(text)
+            text = ""
+"""
+
+
 class Hook(unittest.TestCase):
     def denied(self, command):
         out = subprocess.run([HOOK], input=json.dumps({"tool_input": {"command": command}}),
@@ -177,6 +200,33 @@ done
         self.tmux("set", "-p", "-t", w, "@agent_state", "blocked")
         self.assertEqual(wait.communicate(timeout=10)[0], "blocked\n")
         self.assertNotIn("waits", links())
+
+    def box(self, newlines):
+        """Start an agent with an input box that takes NEWLINES Enters for newlines."""
+        with open(self.agent, "w") as f:
+            f.write(BOX.replace("NEWLINES", str(newlines)))
+        out = self.pane("agent", "--name", "w", "--cmd", self.agent, "--", "go")
+        self.until(out.stdout.strip(), "❯")
+        return out.stdout.strip()
+
+    def test_enter_taken_for_newline(self):
+        for newlines in (0, 1, 2):
+            for text in ("hello there", "first\nsecond line", "y", "word " * 60):
+                with self.subTest(newlines=newlines, text=text):
+                    w = self.box(newlines)
+                    out = self.pane("send", "w", text)
+                    self.assertEqual(out.returncode, 0, out.stderr)
+                    self.until(w, "SENT 1")
+                    time.sleep(0.3)
+                    self.assertNotIn("SENT 2", self.screen(w))
+                    self.tmux("kill-pane", "-t", w)
+
+    def test_enter_never_submits(self):
+        w = self.box(99)
+        out = self.pane("send", "w", "hello there")
+        self.assertEqual(out.returncode, 1)
+        self.assertIn("not sent", out.stderr)
+        self.assertEqual(self.tmux("show", "-pqv", "-t", self.me, "@agent_links"), "")
 
     def test_starting_agents(self):
         for flag in ("--dangerously-skip-permissions", "--permission-mode bypassPermissions"):

@@ -25,7 +25,7 @@ agent ── hooks, status line ──▶ pane options ──▶ status bar, PRE
 | `@agent_tasks` | a log of subagents and background commands | `claude-agent-state.sh` |
 | `@agent_model`, `@agent_effort`, `@agent_cost`, `@agent_ctx`, `@agent_session` | model, effort, dollars, context, session name | `statusline-command.sh` |
 | `@spawned_by`, `@spawned_name`, `@spawned_kind` | which agent opened the pane, and as what | `tmux-pane` |
-| `@agent_links` | who this agent waits for or wrote to, and until when | `tmux-pane` |
+| `@agent_links` | who this agent waits for or wrote to, and until when | `tmux-pane`, `claude-agent-link.sh` |
 | `@agent_control` | `on`: you let agents type into this pane | you, `PREFIX C-y` |
 
 tmuxel's README, "What feeds the agents section", has the full format.
@@ -39,7 +39,7 @@ are none:
 | line | means | from |
 |---|---|---|
 | heavy, with an arrow | waits for that agent, right now | `tmux-pane wait-agent` |
-| thin, with an arrow | sent it a message in the last 15 minutes; not drawn between an agent and one it started | `tmux-pane send` |
+| thin, with an arrow | sent it a message in the last 15 minutes; not drawn between an agent and one it started | `tmux-pane send`, and Claude's own `SendMessage` through `claude-agent-link.sh` |
 | faint, no arrow | both edited the same file in the last hour: they may clash | the log of `agent-diff-hook.sh` |
 
 Settings: `tmuxel-sidebar-links` (how many lines side by side, nil for
@@ -161,11 +161,12 @@ worded in a way `dialog_open` does not know goes unseen.
 | `files/.claude/skills/tmux-panes/` | the skill and `tmux-pane` |
 | `files/.claude/skills/agent-supervisor/` | the skill, instructions only |
 | `files/.claude/claude-tmux-guard.sh` | the hook behind the guard |
+| `files/.claude/claude-agent-link.sh` | the hook that links an agent to the session it sent a message to |
 | `files/.claude/claude-agent-state.sh` | publishes state and tasks |
 | `files/.claude/statusline-command.sh` | publishes model, effort, cost, context |
 | `install_claude_hooks.sh` | wires the hooks into `~/.claude/settings.json`; safe to run again |
 | `files/.tmux/scripts/agent-next`, `agent-rows` | `PREFIX a`, and the agent rows |
-| `tests/test_tmux_guard.py` | `python3 -m unittest tests/test_tmux_guard.py` |
+| `tests/test_tmux_guard.py`, `tests/test_agent_link.py` | `python3 -m unittest tests/test_tmux_guard.py tests/test_agent_link.py` |
 
 On a new machine `main.py` links the files and `install_claude_hooks.sh`
 wires the hooks. The Emacs side, the sidebar and the live diff beside an
