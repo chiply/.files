@@ -81,54 +81,63 @@ set-hook -g pane-focus-in[70] 'if -F "#{==:#{@agent_state},done}" "set -p @agent
 #   row 1  place    directory, git                      kubectl, VPN
 #   row 2  windows  session, then its windows as tabs   PREFIX / COPY
 #
-# Only the windows have a ground: one strip, edge to edge, against the
-# panes they switch.  The other rows are text on the page, so nothing
-# else can be taken for a tab -- not a segment, and not the Emacs tab
-# bar's detached pills when tmux runs in an Emacs buffer under them.
+# Every segment is a ribbon with slanted edges, the diagonal gap between
+# two of them being the page.  Sharp and slanted on purpose: the Emacs
+# tab bar, right above when tmux runs in an Emacs buffer, is rounded
+# pills.  The windows alone have a strip, edge to edge, against the panes
+# they switch, and ink: the left end of the rows darkens towards it
+# (wash, mid, ink).
+#
+# The edges are the powerline slants, and nothing else here is a line or
+# block glyph: a font draws those a pixel off the row's ground, while
+# Ghostty and Emacs (zetta-ghostel--cap-svg) draw the slants themselves,
+# exactly one cell big.  Each ribbon has its own edges on the page, so a
+# segment can vanish without leaving a broken one behind.
+#
+#   \ue0ba  a left edge     \ue0bc  a right edge     \ue0bb  a thin divider
 
 set -g status-style "fg=colour7,bg=default"
 set -g status-interval 5
 
-# Text rows: a subtle icon, then mid text; what you look for (directory,
-# time, a low battery off the charger) steps up to ink.
-set -g @seg-host "#[fg=colour8] #[fg=colour15]#h"
-set -g @seg-np "#[fg=colour15]#{@sb-np}"
-set -g @seg-batt "#{?#{@sb-batt-low},#[fg=colour7#,bold],#[fg=colour15]}#{@sb-batt}#[nobold]"
+# Ribbon ends: l opens, r closes; 0 is wash with ink text, 15 mid with
+# the page's own colour for text, which only `reverse' can name.  Subtle
+# is no ground: nothing on it reads better than 3.0.
+set -g @l0 "#[fg=colour0,bg=default]\ue0ba#[fg=colour7,bg=colour0]"
+set -g @r0 "#[nobold,fg=colour0,bg=default]\ue0bc"
+set -g @t15 "#[fg=colour15,bg=default,reverse]"
+set -g @l15 "#[fg=colour15,bg=default]\ue0ba#{E:@t15}"
+set -g @r15 "#[nobold,noreverse,fg=colour15,bg=default]\ue0bc"
+
+# A low battery off the charger steps up to ink.
+set -g @seg-host "#[fg=colour7,bg=colour0] \uf109 #h #{E:@r0}"
+set -g @seg-np "#{E:@l0} #{@sb-np} #{E:@r0}"
+set -g @seg-batt "#{?#{@sb-batt-low},#[fg=colour7#,bg=default]\ue0ba#[fg=colour0#,bg=colour7#,bold] #{@sb-batt} #[nobold#,fg=colour7#,bg=default]\ue0bc,#{E:@l0} #{@sb-batt} #{E:@r0}}"
 # Times go through T:, not E:: only T: applies strftime.
-set -g @seg-date "#[fg=colour8] #[fg=colour15]%a %d %b"
-set -g @seg-time "#[fg=colour7,bold]%H:%M#[nobold]"
-set -g @seg-dir "#[fg=colour8] #[fg=colour7,bold]#{=/-60/…:#{s|^$HOME|~|:pane_current_path}}#[nobold]"
-set -g @seg-k8s "#[fg=colour8]\U000F10FE #[fg=colour15]#{@sb-k8s}"
-set -g @seg-vpn "#[fg=colour8]\U000F183E #[fg=colour15]#{@sb-vpn}"
+set -g @seg-date "#{E:@l0} \uf073 %a %d %b #{E:@r0}"
+set -g @seg-time "#{E:@l0}#[bold] %H:%M "
+set -g @seg-dir "#{E:@t15}#[bold] \uf07c #{=/-60/…:#{s|^$HOME|~|:pane_current_path}} #{E:@r15}"
+# Darker than the wash of the strip right below them.
+set -g @seg-k8s "#{E:@l15} \U000F10FE #{@sb-k8s} "
+set -g @seg-vpn "#{E:@l15} \U000F183E #{@sb-vpn} "
 
 set -g status-format[0] "\
-#[align=left] #{E:@seg-host}#{?#{@sb-np},   #{E:@seg-np},}\
-#[align=right]#{?#{@sb-batt},#{E:@seg-batt}   ,}#{T:@seg-date}   #{T:@seg-time} "
+#[align=left]#{E:@seg-host}#{?#{@sb-np},#{E:@seg-np},}\
+#[align=right]#{?#{@sb-batt},#{E:@seg-batt},}#{T:@seg-date}#{T:@seg-time}"
 
+# Git has no ribbon: it carries the most text, in three rungs of its own
+# that need the whole contrast of the page.
 set -g status-format[1] "\
-#[align=left] #{E:@seg-dir}#{?#{@sb-git},   #{@sb-git},}#[default]\
-#[align=right]#{?#{@sb-k8s},#{E:@seg-k8s} ,}#{?#{@sb-vpn},  #{E:@seg-vpn} ,}"
-
-# The current tab, one setting:
-#
-#   set -g @tab-style notch   # cut out of the strip, open to the page
-#   set -g @tab-style block   # solid ink
-#   set -g @tab-style slant   # solid ink with slanted edges
-
-set -g @tab-style notch
-set -g @tab-notch "#{==:#{@tab-style},notch}"
-set -g @tab-slant "#{==:#{@tab-style},slant}"
-set -g @tab-ground "#{?#{E:@tab-notch},#[fg=colour7#,bg=default],#[fg=colour0#,bg=colour7]}"
-set -g @tab-l "#{?#{E:@tab-slant},#[fg=colour7#,bg=colour0],#{?#{E:@tab-notch},#[fg=colour7#,bg=default]▌,#[bg=colour7] }}"
-set -g @tab-r "#{?#{E:@tab-slant},#[fg=colour7#,bg=colour0],#{E:@tab-ground} }"
+#[align=left]#{E:@seg-dir}#{?#{@sb-git}, #{@sb-git},}#[default]\
+#[align=right]#{?#{@sb-k8s},#{E:@seg-k8s}#{?#{@sb-vpn},#{E:@r15},},}#{?#{@sb-vpn},#{E:@seg-vpn},}"
 
 # What a window is called.  One running an agent whose name tmux made up
 # (they would all read "claude.exe") goes by the agent's task, which is
 # its pane title less the leading mark; a name you gave wins.  The mark
-# before it is the agent's state, as on the agent rows.
+# before it is the agent's state: blocked, done or working.  Idle has
+# none, since most are.
 set -g @win-task "#{s|^[^a-zA-Z0-9 ]+ ||:pane_title}"
 set -g @win-name "#{?#{&&:#{@agent_state},#{&&:#{automatic-rename},#{!=:#{m:#{host_short}*,#{pane_title}},1}}},#{E:@win-task},#{window_name}}"
-set -g @win-mark "#{?#{==:#{@agent_state},blocked},◆ ,#{?#{==:#{@agent_state},done},✓ ,#{?#{==:#{@agent_state},working},● ,#{?#{==:#{@agent_state},idle},○ ,}}}}"
+set -g @win-mark "#{?#{==:#{@agent_state},blocked},\uf06a ,#{?#{==:#{@agent_state},done},\uf00c ,#{?#{==:#{@agent_state},working},\uf111 ,}}}"
 
 # Names share the row: each gets its part of the width, 8 to 24 columns,
 # and the current one 10 more.
@@ -137,23 +146,25 @@ set -g @win-cap "#{?#{e|<|:#{E:@win-share},8},8,#{?#{e|>|:#{E:@win-share},24},24
 
 # On the strip a subtle index would be too faint: it is mid there.  An
 # agent that is blocked or done, and a bell, make the name bold.
-# No divider beside the current tab: its own edges do that.
-set -g window-status-separator "#[fg=colour8,bg=colour0]#{?#{||:#{window_active},#{==:#{e|+|:#{window_index},1},#{active_window_index}}}, ,│}"
+# The current tab is ink, a ribbon like the others.  Beside it the
+# divider is a blank: its own edges do that.
+set -g window-status-separator "#[fg=colour8,bg=colour0]#{?#{||:#{window_active},#{==:#{e|+|:#{window_index},1},#{active_window_index}}},,\ue0bb}"
 set -g window-status-format "\
 #[fg=colour15,bg=colour0] #I \
 #{?#{||:#{window_bell_flag},#{m/r:blocked|done,#{@agent_state}}},#[fg=colour7#,bold],#[fg=colour7]}\
-#{E:@win-mark}#{=/#{E:@win-cap}/…:#{E:@win-name}}#{?window_bell_flag, ,}#[nobold] "
+#{E:@win-mark}#{=/#{E:@win-cap}/…:#{E:@win-name}}#{?window_bell_flag, \uf0f3,}#[nobold] "
 set -g window-status-current-format "\
-#{E:@tab-l}#{E:@tab-ground}#[bold]#I \
-#{E:@win-mark}#{=/#{e|+|:#{E:@win-cap},10}/…:#{E:@win-name}}#{?window_zoomed_flag, ,}#[nobold]#{E:@tab-r}"
+#[fg=colour7,bg=colour0]\ue0ba#[fg=colour7,bg=default,reverse,bold] #I \
+#{E:@win-mark}#{=/#{e|+|:#{E:@win-cap},10}/…:#{E:@win-name}}#{?window_zoomed_flag, \uf531,} \
+#[nobold,noreverse,fg=colour7,bg=colour0]\ue0bc"
 
 # The session heads the strip.  PREFIX and COPY show at the far end, only
 # while they are on, where they do not push the tabs along.
-set -g @seg-session "#[fg=colour0,bg=colour7,bold]  #{?session_grouped,#{session_group},#S} #[nobold]"
-set -g @seg-mode "#{?client_prefix,#[fg=colour0#,bg=colour7#,bold] PREFIX ,#{?pane_in_mode,#[fg=colour0#,bg=colour15#,bold] COPY ,}}#[nobold]"
+set -g @seg-session "#[fg=colour7,bg=default,reverse,bold] \uf489 #{?session_grouped,#{session_group},#S} #[nobold,noreverse,fg=colour7,bg=colour0]\ue0bc"
+set -g @seg-mode "#{?client_prefix,#[fg=colour7#,bg=colour0]\ue0ba#[fg=colour0#,bg=colour7#,bold] PREFIX ,#{?pane_in_mode,#[fg=colour15#,bg=colour0]\ue0ba#[fg=colour0#,bg=colour15#,bold] COPY ,}}#[nobold]"
 
 set -g status-format[2] "\
-#[fill=colour0,bg=colour0,align=left]#{E:@seg-session}#[bg=colour0] \
+#[fill=colour0,bg=colour0,align=left]#{E:@seg-session}\
 #[list=on align=left]#[list=left-marker]#[fg=colour7,bg=colour0]‹#[list=right-marker]#[fg=colour7,bg=colour0]›#[list=on]\
 #{W:#[range=window|#{window_index}]#{T:window-status-format}#[norange]#{?loop_last_flag,,#{E:window-status-separator}},\
 #[range=window|#{window_index} list=focus]#{T:window-status-current-format}#[norange list=on]#{?loop_last_flag,,#{E:window-status-separator}}}\

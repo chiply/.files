@@ -8,8 +8,8 @@ For coding agents in tmux, see [TMUX-AGENTS.md](TMUX-AGENTS.md).
 - **Extended keys** (CSI-u) for Ctrl-Tab / Shift-Ctrl-Tab in Ghostty
 - Three-row status bar: the machine, the place, then the windows as tabs on one
   strip. Drawn entirely in **ANSI slots**, so it follows the Emacs theme (see
-  [Theme](#theme)). `set -g @tab-style notch` (or `block`, `slant`) picks how the
-  current tab looks
+  [Theme](#theme)). Slanted ribbons, against the Emacs
+  tab bar's rounded pills
 - Pane borders show index, title, and current command
 - Panes take the terminal's own background (`bg=default`), so the page shows
   through rather than being painted over
@@ -134,11 +134,15 @@ palette in both hosts — fitted in one, raw in the other.
 
 ### Rules for editing
 
-- **Only the window row has a ground.** The machine and place rows are text on the
-  page, so nothing in them can be taken for a tab. A segment that needs to stand
-  out steps up a rung; it does not get a fill.
-- **On the strip, count from `colour0`, not the page.** `colour8` is only 2.0
-  there: fine for a divider, too faint for text. Window numbers are `colour15`.
+- **Only the windows have a strip and ink.** The machine and place rows are
+  separate ribbons, wash and mid, so nothing in them is taken for a tab.
+- **No line or block glyphs on the bar** (`│`, `▌`). A font draws them a pixel off
+  the row's ground. The powerline slants (U+E0B8–E0BF) are drawn to the cell by
+  Ghostty, and in Emacs by `zetta-ghostel--cap-svg`.
+- **Only signs Terminus has.** One from a fallback font can make its row a pixel
+  taller, and a seam shows between the rows.
+- **`colour8` is not a ground**: nothing on it reads better than 3.0. Text on
+  `colour15` and `colour7` is the page's colour, through `reverse`.
 - **gitmux gets no field of its own.** It carries the most text and wants the
   full 9.0/5.5/3.0 spread rather than the compressed version a tinted field
   leaves, so it is drawn straight on the page.
