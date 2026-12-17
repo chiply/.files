@@ -177,7 +177,7 @@ set -g @win-cap "#{?#{e|<|:#{E:@win-share},8},8,#{?#{e|>|:#{E:@win-share},24},24
 # agent that is blocked or done, and a bell, make the name bold.
 # The current tab is ink, a ribbon like the others.  Beside it the
 # divider is a blank: its own edges do that.
-set -g window-status-separator "#[fg=colour8,bg=colour0]#{?#{||:#{window_active},#{==:#{e|+|:#{window_index},1},#{active_window_index}}},,\ue0bb}"
+set -g window-status-separator "#[fg=colour8,bg=colour0]#{?#{||:#{window_active},#{next_window_active}},,\ue0bb}"
 set -g window-status-format "\
 #{?window_last_flag,#[fg=colour7#,bg=colour0#,bold],#[fg=colour15#,bg=colour0]} #I #[nobold]\
 #{?#{||:#{window_bell_flag},#{||:#{==:#{@agent_state},blocked},#{==:#{@agent_state},done}}},#[fg=colour7#,bold],#[fg=colour7]}\
@@ -208,6 +208,11 @@ set -g status-format[1] "\
 
 set -g message-style "fg=colour0,bg=colour7,bold"
 set -g message-command-style "fg=colour7,bg=colour0,bold"
+# tmux 3.7: a message or prompt is a slanted ribbon over the left of the
+# top row, not a bar across all of it, so the rest stays readable.
+# Its caps are on `terminal', the page: `default' here is the message's.
+# (-q, here and below: 3.6 has none of these options.)
+set -gq message-format "#[align=left]#{?#{command_prompt},#[fg=colour0],#[fg=colour7]}#[bg=terminal]\ue0ba#[#{?#{command_prompt},#{E:message-command-style},#{E:message-style}}] #{message} #[nobold]#{?#{command_prompt},#[fg=colour0],#[fg=colour7]}#[bg=terminal]\ue0bc"
 set -g prompt-cursor-colour colour7
 
 # -- Menus -------------------------------------------------------------------
@@ -237,6 +242,15 @@ set -g copy-mode-current-match-style "bg=colour7,fg=colour0,bold"
 set -g copy-mode-match-style "bg=colour0,fg=colour7"
 # The mark (copy mode's `X'), red by default.
 set -g copy-mode-mark-style "bg=colour0,fg=colour7,bold"
+# tmux 3.7/3.8: the cursor's line in copy mode on the wash, line numbers
+# (off until asked for, `L' in copy mode) subtle, scrollbars only in
+# copy mode and drawn over the pane, which keeps its width.
+set -gq copy-mode-current-line-style "bg=colour0"
+set -gq copy-mode-line-number-style "fg=colour8"
+set -gq copy-mode-current-line-number-style "fg=colour7,bold"
+set -gq pane-scrollbars modal
+set -gq pane-scrollbars-style "fg=colour8,bg=default,width=1,pad=0"
+set -gq switch-mode-match-style "fg=colour7,bold,underscore"
 
 # -- Popups ------------------------------------------------------------------
 
