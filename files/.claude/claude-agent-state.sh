@@ -49,6 +49,10 @@
 # as backgroundTaskId and backgroundOutputPath (Claude Code 2.1), and
 # failing those they are read from its text ("ID: X ... PATH.output").
 #
+# tmux-recover brings agents back when tmux goes down.  It needs to know
+# which ones you quit yourself (SessionEnd says why a session ended), and
+# is told to save when one starts or ends.
+#
 # Outside tmux it does nothing.  It never fails the hook.
 
 set -uo pipefail
@@ -83,7 +87,7 @@ now=$(date +%s)
 
 # One jq pass: the event, the notification type, the session id and,
 # when the event starts or ends a task, that task's log line.
-{ IFS= read -r event; IFS= read -r ntype; IFS= read -r session; IFS= read -r transcript; IFS= read -r task; } < <(
+{ IFS= read -r event; IFS= read -r ntype; IFS= read -r session; IFS= read -r transcript; IFS= read -r reason; IFS= read -r task; } < <(
   jq -r --argjson now "$now" '
     def reply: (.tool_response // "" | if type == "string" then . else tojson end);
     def grab($re): [match($re).captures[0].string][0];
@@ -95,6 +99,7 @@ now=$(date +%s)
      then "notification" else (.notification_type // "") end),
     (.session_id // ""),
     (.transcript_path // ""),
+    (.reason // ""),
     ((if .hook_event_name == "SubagentStart" then
         {id: .agent_id, kind: "agent", type: .agent_type, status: "running", at: $now,
          path: ((.transcript_path // "" | sub("\\.jsonl$"; "")) + "/subagents/agent-" + .agent_id + ".jsonl")}
@@ -156,6 +161,13 @@ rows() {
   [ -x "$HOME/.tmux/scripts/agent-rows" ] && ("$HOME/.tmux/scripts/agent-rows" >/dev/null 2>&1 &)
 }
 
+recover_save() {
+  # In a moment: Claude Code is still writing its own file on the session.
+  [ -x "$HOME/.local/bin/tmux-recover" ] &&
+    (sleep 3; exec "$HOME/.local/bin/tmux-recover" save) </dev/null >/dev/null 2>&1 &
+}
+ended="${XDG_STATE_HOME:-$HOME/.local/state}/tmux-recover/ended"
+
 # An ending is only news for a task already in the log (a workflow's own
 # id, say, is not one).
 if [ "$event" = UserPromptSubmit ] && [ -n "$task" ]; then
@@ -171,7 +183,11 @@ if [ -n "$task" ] && [ -n "$session" ]; then
 fi
 
 case "$event" in
-  SessionStart)                  state=idle ;;
+  SessionStart)
+    state=idle
+    [ -n "$session" ] && rm -f "$ended/$session"
+    recover_save
+    ;;
   UserPromptSubmit|PostToolUse)  state=working ;;
   Stop|StopFailure)              state=done ;;
   Notification)
@@ -183,6 +199,14 @@ case "$event" in
     ;;
   SessionEnd)
     [ -n "$session" ] && rm -f "$tasks_file"
+    # `other' is how it ends when tmux, the terminal or the machine goes
+    # down: that one is to come back.
+    case "$reason" in
+      prompt_input_exit|logout|clear|resume)
+        [ -n "$session" ] && mkdir -p "$ended" && : > "$ended/$session"
+        recover_save
+        ;;
+    esac
     tmux set -pu -t "$TMUX_PANE" @agent_state \; \
          set -pu -t "$TMUX_PANE" @agent_name \; \
          set -pu -t "$TMUX_PANE" @agent_state_at \; \

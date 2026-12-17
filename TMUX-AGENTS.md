@@ -175,3 +175,24 @@ agent, is in [`.zetta.d`](https://github.com/chiply/.zetta.d):
 
 Agents on another machine are not supported; what that would take is in
 tmuxel's `DESIGN.org`, "Remote tmux".
+
+## If tmux goes down
+
+`tmux-recover` brings back the sessions, windows and panes, and every agent
+in its own pane with its conversation (`claude --resume ID` and the flags it
+was started with), from a plain shell:
+
+    tmux-recover --dry-run    what would come back
+    tmux-recover              that, after asking
+    tmux-recover list         the saves; --from N restores an older one
+
+It saves every minute (a loop in `.tmux.conf`) and when an agent starts or
+ends (`claude-agent-state.sh`), per tmux server, so a fresh server never
+overwrites the one that died. Agents you quit stay closed; those that died
+with tmux come back. Nothing is sent to them, and only when you run it.
+Sessions with a tmuxinator project and no agents (`emacs`, `fun`) are
+started through tmuxinator. Background commands, subagents and a turn under
+way do not come back.
+
+Tests: `tests/test_tmux_recover.py`, on tmux servers of their own (`-L`).
+
