@@ -154,6 +154,7 @@ brew "starship"
 # work: the work ~/kb is a local tree (work-security-audit.org S7).
 brew "syncthing", restart_service: :changed if personal
 brew "gitmux"
+brew "tmux-fingers"                 # PREFIX f, hints to copy what is on screen
 brew "zsh"
 brew "zsh-syntax-highlighting"
 # emacs-plus@31 links these at runtime but declares them build-time only, so

@@ -73,18 +73,15 @@ Managed by [TPM](https://github.com/tmux-plugins/tpm). Install with `prefix + I`
 | Plugin                         | Key                    | Description                                           |
 |--------------------------------|------------------------|-------------------------------------------------------|
 | **tmux-yank**                  | `y` (copy mode)        | System clipboard integration                          |
-| **tmux-resurrect**             | `prefix + C-s` / `C-r` | Save and restore sessions across restarts             |
-| **tmux-continuum**             | —                      | Auto-saves sessions every 10 minutes                  |
-| **tmux-thumbs**                | `prefix + f`           | Vimium-style hints to copy visible text               |
+| **tmux-recover** (ours)       | `prefix + C-s`         | Saves every minute; `tmux-recover` restores, agents too |
+| **tmux-fingers** (Homebrew)    | `prefix + f` / `C-f`   | Hints to copy (Shift pastes, Ctrl opens); jump mode   |
 | **extrakto**                   | `prefix + Tab`         | fzf search through scrollback, insert or copy (`C-y`) |
 | **tmux-fzf-url**               | `prefix + u`           | Find and open URLs from scrollback                    |
 | **tmux-fzf**                   | `prefix + F`           | fzf menus for sessions, windows, panes, and commands  |
 | **tmux-nerd-font-window-name** | —                      | Nerd font icons in window names                       |
-| **tmux-open**                  | `o` / `S` (copy mode)  | Open highlighted file or Google search selection      |
 | **tmux-fuzzback**              | `prefix + /`           | fzf fuzzy search through scrollback buffer            |
 | **tmux-notify**                | —                      | Desktop notification when a long command finishes     |
 | **tmux-command-palette**       | —                      | Searchable command palette (prefix and root tables)   |
-| **tmux-cht-sh**                | —                      | cht.sh cheatsheet lookup                              |
 | **sesh**                       | `C-s` / `prefix + T`   | Smart session manager with fzf picker                 |
 
 ## Theme
