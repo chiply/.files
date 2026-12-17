@@ -6,8 +6,10 @@ For coding agents in tmux, see [TMUX-AGENTS.md](TMUX-AGENTS.md).
 
 - **True color** with Ghostty support (`xterm-ghostty:Tc`)
 - **Extended keys** (CSI-u) for Ctrl-Tab / Shift-Ctrl-Tab in Ghostty
-- Powerline status bar drawn entirely in **ANSI slots**, so it follows the
-  Emacs theme (see [Theme](#theme))
+- Three-row status bar: the machine, the place, then the windows as tabs on one
+  strip. Drawn entirely in **ANSI slots**, so it follows the Emacs theme (see
+  [Theme](#theme)). `set -g @tab-style notch` (or `block`, `slant`) picks how the
+  current tab looks
 - Pane borders show index, title, and current command
 - Panes take the terminal's own background (`bg=default`), so the page shows
   through rather than being painted over
@@ -68,7 +70,6 @@ Managed by [TPM](https://github.com/tmux-plugins/tpm). Install with `prefix + I`
 
 | Plugin                         | Key                    | Description                                           |
 |--------------------------------|------------------------|-------------------------------------------------------|
-| **tmux-powerline**             | —                      | Powerline-style status bar                            |
 | **tmux-yank**                  | `y` (copy mode)        | System clipboard integration                          |
 | **tmux-resurrect**             | `prefix + C-s` / `C-r` | Save and restore sessions across restarts             |
 | **tmux-continuum**             | —                      | Auto-saves sessions every 10 minutes                  |
@@ -133,20 +134,11 @@ palette in both hosts — fitted in one, raw in the other.
 
 ### Rules for editing
 
-- **Segment rungs must step monotonically** away from the anchor on each side. A
-  powerline wedge is drawn in the *previous* segment's background, so two
-  neighbours on the same rung leave no visible seam. Half these segments come
-  and go — gitmux hides when clean, `now_playing` when nothing plays, `vpn` when
-  down — and monotonic is the arrangement where every pair that *can* end up
-  adjacent still differs. Reordering or re-colouring means re-checking the
-  dropout cases.
-- **`tp_format inverse` is unusable** now the bar field is `default`. It emits
-  `fg=$bg_color`, which resolves to the terminal's default *foreground* — dark
-  ink on a dark pill. The active-window pill spells its two styles out instead.
-- **`message-style` cannot be set in a sourced theme.** tmux-powerline's
-  `main.tmux` overwrites it with the bar style, and TPM runs at the very bottom
-  of `.tmux.conf`, so anything set earlier is gone before it is drawn. Set it
-  *after* the `run .../tpm` line or not at all.
+- **Only the window row has a ground.** The machine and place rows are text on the
+  page, so nothing in them can be taken for a tab. A segment that needs to stand
+  out steps up a rung; it does not get a fill.
+- **On the strip, count from `colour0`, not the page.** `colour8` is only 2.0
+  there: fine for a divider, too faint for text. Window numbers are `colour15`.
 - **gitmux gets no field of its own.** It carries the most text and wants the
   full 9.0/5.5/3.0 spread rather than the compressed version a tinted field
   leaves, so it is drawn straight on the page.
@@ -158,10 +150,8 @@ palette in both hosts — fitted in one, raw in the other.
 
 | file | what it draws |
 |---|---|
-| `.config/tmux-powerline/themes/tomorrow-light.sh` | status bar segments, window pills |
-| `.tmux/themes/tomorrow-powerline.tmux` | pane borders, copy mode, popups, clock |
+| `.tmux/themes/tomorrow-powerline.tmux` | status bar, pane borders, copy mode, popups, clock |
 | `.config/gitmux/gitmux.cfg` | the git segment's three text rungs |
-| `.config/tmux-powerline/config.sh` | k8s and vpn symbol colours |
 | `.tmux.conf` | the fzf popup theme |
 
 ## Files

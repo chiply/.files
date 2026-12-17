@@ -70,112 +70,94 @@ set-hook -g pane-focus-in[70] 'if -F "#{==:#{@agent_state},done}" "set -p @agent
 
 # -- Status bar ------------------------------------------------------------
 #
-# Three rows, one kind of thing each, all plain formats: tmux draws them
+# Three rows, from the outside in, all plain formats: tmux draws them
 # without running anything, so they cost nothing per client (every
 # tmuxel buffer in Emacs is one).  What a format cannot know -- git, the
 # kubectl context, the VPN, Spotify, the battery -- comes from @sb-*
 # options that ~/.tmux/scripts/status-cache fills once for the server;
 # an empty option hides its segment.
 #
-#   row 0  tmux     session, mode, then the windows
+#   row 0  machine  host, now playing                   battery, date, time
 #   row 1  place    directory, git                      kubectl, VPN
-#   row 2  machine  host, now playing                   battery, date, time
+#   row 2  windows  session, then its windows as tabs   PREFIX / COPY
 #
-# Segments are powerline pills on the prominence ladder: ink colour7,
-# mid colour15, subtle colour8, wash colour0, then the page.  Each pill
-# has its own caps on the page, so a segment can vanish without leaving
-# a broken arrow behind.  The cap shape is one setting:
-#
-#   set -g @pl-style round    # or arrow
-
-set -g @pl-style round
-set -g @pl-l "#{?#{==:#{@pl-style},arrow},\ue0b2,\ue0b6}"
-set -g @pl-r "#{?#{==:#{@pl-style},arrow},\ue0b0,\ue0b4}"
+# Only the windows have a ground: one strip, edge to edge, against the
+# panes they switch.  The other rows are text on the page, so nothing
+# else can be taken for a tab -- not a segment, and not the Emacs tab
+# bar's detached pills when tmux runs in an Emacs buffer under them.
 
 set -g status-style "fg=colour7,bg=default"
-set -g status-justify left
 set -g status-interval 5
-set -g status-left-length 60
-set -g status-right-length 60
 
-# Mode: NORMAL sits back on subtle; PREFIX and COPY step up to mid.
-set -g @mode-on "#{||:#{client_prefix},#{pane_in_mode}}"
-set -g @mode-bg "#{?#{E:@mode-on},colour15,colour8}"
-set -g @mode-fg "#{?#{E:@mode-on},colour0,colour7}"
-set -g @mode-text "#{?client_prefix,PREFIX,#{?pane_in_mode,COPY,NORMAL}}"
+# Text rows: a subtle icon, then mid text; what you look for (directory,
+# time, a low battery off the charger) steps up to ink.
+set -g @seg-host "#[fg=colour8] #[fg=colour15]#h"
+set -g @seg-np "#[fg=colour15]#{@sb-np}"
+set -g @seg-batt "#{?#{@sb-batt-low},#[fg=colour7#,bold],#[fg=colour15]}#{@sb-batt}#[nobold]"
+# Times go through T:, not E:: only T: applies strftime.
+set -g @seg-date "#[fg=colour8] #[fg=colour15]%a %d %b"
+set -g @seg-time "#[fg=colour7,bold]%H:%M#[nobold]"
+set -g @seg-dir "#[fg=colour8] #[fg=colour7,bold]#{=/-60/…:#{s|^$HOME|~|:pane_current_path}}#[nobold]"
+set -g @seg-k8s "#[fg=colour8]\U000F10FE #[fg=colour15]#{@sb-k8s}"
+set -g @seg-vpn "#[fg=colour8]\U000F183E #[fg=colour15]#{@sb-vpn}"
 
-# Row 0.  Session (ink) runs into the mode, and the windows have the
-# rest of the row: with ten of them it needs every column.
-set -g status-left "\
-#[fg=colour7,bg=default]#{E:@pl-l}\
-#[fg=colour0,bg=colour7,bold] \uf489 #{?session_grouped,#{session_group},#S} \
-#[nobold,fg=colour7,bg=#{E:@mode-bg}]#{E:@pl-r}\
-#[fg=#{E:@mode-fg},bold] #{E:@mode-text} \
-#[nobold,fg=#{E:@mode-bg},bg=default]#{E:@pl-r}  "
-
-set -g status-right ""
-
-# Windows: the current one an ink pill, the rest body text with a
-# subtle index, names capped so ten of them fit; of the flags only a
-# bell (and zoom, on the current one) earns a mark.  The styles stay
-# plain so the formats' own colours (and their page-coloured caps) are
-# not repainted.
-set -g window-status-separator "  "
-set -g window-status-style "fg=colour7,bg=default"
-set -g window-status-current-style "fg=colour7,bg=default"
-set -g window-status-format "\
-#[fg=colour8]#I #[fg=colour7]#{=/16/…:window_name}\
-#{?window_bell_flag,#[fg=colour7#,bold] \uf0f3#[nobold],}"
-set -g window-status-current-format "\
-#[fg=colour7,bg=default]#{E:@pl-l}\
-#[fg=colour0,bg=colour7,bold]#I #{=/24/…:window_name}#{?window_zoomed_flag, \uf531,}\
-#[nobold,fg=colour7,bg=default]#{E:@pl-r}"
-
-# Row 1: where the active pane is, then what the machine is attached to.
-set -g @seg-dir "\
-#[fg=colour0,bg=default]#{E:@pl-l}\
-#[fg=colour7,bg=colour0] \uf07c #{=/-60/…:#{s|^$HOME|~|:pane_current_path}} \
-#[fg=colour0,bg=default]#{E:@pl-r}"
-set -g @seg-k8s "\
-#[fg=colour8,bg=default]#{E:@pl-l}\
-#[fg=colour7,bg=colour8] \U000F10FE #{@sb-k8s} \
-#[fg=colour8,bg=default]#{E:@pl-r}"
-set -g @seg-vpn "\
-#[fg=colour0,bg=default]#{E:@pl-l}\
-#[fg=colour7,bg=colour0] \U000F183E #{@sb-vpn} \
-#[fg=colour0,bg=default]#{E:@pl-r}"
+set -g status-format[0] "\
+#[align=left] #{E:@seg-host}#{?#{@sb-np},   #{E:@seg-np},}\
+#[align=right]#{?#{@sb-batt},#{E:@seg-batt}   ,}#{T:@seg-date}   #{T:@seg-time} "
 
 set -g status-format[1] "\
-#[align=left]#{E:@seg-dir}#{?#{@sb-git},  #{@sb-git},}#[default]\
-#[align=right]#{?#{@sb-k8s},#{E:@seg-k8s} ,}#{?#{@sb-vpn},#{E:@seg-vpn} ,}"
+#[align=left] #{E:@seg-dir}#{?#{@sb-git},   #{@sb-git},}#[default]\
+#[align=right]#{?#{@sb-k8s},#{E:@seg-k8s} ,}#{?#{@sb-vpn},  #{E:@seg-vpn} ,}"
 
-# Row 2: the machine.  A low battery off the charger steps up to ink.
-set -g @seg-host "\
-#[fg=colour8,bg=default]#{E:@pl-l}\
-#[fg=colour7,bg=colour8] \uf109 #h \
-#[fg=colour8,bg=default]#{E:@pl-r}"
-set -g @seg-np "\
-#[fg=colour8,bg=default]#{E:@pl-l}\
-#[fg=colour7,bg=colour8] #{@sb-np} \
-#[fg=colour8,bg=default]#{E:@pl-r}"
-set -g @batt-bg "#{?#{@sb-batt-low},colour7,colour15}"
-set -g @seg-batt "\
-#[fg=#{E:@batt-bg},bg=default]#{E:@pl-l}\
-#[fg=colour0,bg=#{E:@batt-bg}] #{@sb-batt} \
-#[fg=#{E:@batt-bg},bg=default]#{E:@pl-r}"
-# Times go through T:, not E:: only T: applies strftime.
-set -g @seg-date "\
-#[fg=colour0,bg=default]#{E:@pl-l}\
-#[fg=colour7,bg=colour0] \uf073 %a %d %b \
-#[fg=colour0,bg=default]#{E:@pl-r}"
-set -g @seg-time "\
-#[fg=colour7,bg=default]#{E:@pl-l}\
-#[fg=colour0,bg=colour7,bold] %H:%M \
-#[nobold,fg=colour7,bg=default]#{E:@pl-r}"
+# The current tab, one setting:
+#
+#   set -g @tab-style notch   # cut out of the strip, open to the page
+#   set -g @tab-style block   # solid ink
+#   set -g @tab-style slant   # solid ink with slanted edges
+
+set -g @tab-style notch
+set -g @tab-notch "#{==:#{@tab-style},notch}"
+set -g @tab-slant "#{==:#{@tab-style},slant}"
+set -g @tab-ground "#{?#{E:@tab-notch},#[fg=colour7#,bg=default],#[fg=colour0#,bg=colour7]}"
+set -g @tab-l "#{?#{E:@tab-slant},#[fg=colour7#,bg=colour0],#{?#{E:@tab-notch},#[fg=colour7#,bg=default]▌,#[bg=colour7] }}"
+set -g @tab-r "#{?#{E:@tab-slant},#[fg=colour7#,bg=colour0],#{E:@tab-ground} }"
+
+# What a window is called.  One running an agent whose name tmux made up
+# (they would all read "claude.exe") goes by the agent's task, which is
+# its pane title less the leading mark; a name you gave wins.  The mark
+# before it is the agent's state, as on the agent rows.
+set -g @win-task "#{s|^[^a-zA-Z0-9 ]+ ||:pane_title}"
+set -g @win-name "#{?#{&&:#{@agent_state},#{&&:#{automatic-rename},#{!=:#{m:#{host_short}*,#{pane_title}},1}}},#{E:@win-task},#{window_name}}"
+set -g @win-mark "#{?#{==:#{@agent_state},blocked},◆ ,#{?#{==:#{@agent_state},done},✓ ,#{?#{==:#{@agent_state},working},● ,#{?#{==:#{@agent_state},idle},○ ,}}}}"
+
+# Names share the row: each gets its part of the width, 8 to 24 columns,
+# and the current one 10 more.
+set -g @win-share "#{e|-|:#{e|/|:#{e|-|:#{client_width},24},#{session_windows}},7}"
+set -g @win-cap "#{?#{e|<|:#{E:@win-share},8},8,#{?#{e|>|:#{E:@win-share},24},24,#{E:@win-share}}}"
+
+# On the strip a subtle index would be too faint: it is mid there.  An
+# agent that is blocked or done, and a bell, make the name bold.
+# No divider beside the current tab: its own edges do that.
+set -g window-status-separator "#[fg=colour8,bg=colour0]#{?#{||:#{window_active},#{==:#{e|+|:#{window_index},1},#{active_window_index}}}, ,│}"
+set -g window-status-format "\
+#[fg=colour15,bg=colour0] #I \
+#{?#{||:#{window_bell_flag},#{m/r:blocked|done,#{@agent_state}}},#[fg=colour7#,bold],#[fg=colour7]}\
+#{E:@win-mark}#{=/#{E:@win-cap}/…:#{E:@win-name}}#{?window_bell_flag, ,}#[nobold] "
+set -g window-status-current-format "\
+#{E:@tab-l}#{E:@tab-ground}#[bold]#I \
+#{E:@win-mark}#{=/#{e|+|:#{E:@win-cap},10}/…:#{E:@win-name}}#{?window_zoomed_flag, ,}#[nobold]#{E:@tab-r}"
+
+# The session heads the strip.  PREFIX and COPY show at the far end, only
+# while they are on, where they do not push the tabs along.
+set -g @seg-session "#[fg=colour0,bg=colour7,bold]  #{?session_grouped,#{session_group},#S} #[nobold]"
+set -g @seg-mode "#{?client_prefix,#[fg=colour0#,bg=colour7#,bold] PREFIX ,#{?pane_in_mode,#[fg=colour0#,bg=colour15#,bold] COPY ,}}#[nobold]"
 
 set -g status-format[2] "\
-#[align=left]#{E:@seg-host}#{?#{@sb-np}, #{E:@seg-np},}\
-#[align=right]#{?#{@sb-batt},#{E:@seg-batt} ,}#{T:@seg-date} #{T:@seg-time} "
+#[fill=colour0,bg=colour0,align=left]#{E:@seg-session}#[bg=colour0] \
+#[list=on align=left]#[list=left-marker]#[fg=colour7,bg=colour0]‹#[list=right-marker]#[fg=colour7,bg=colour0]›#[list=on]\
+#{W:#[range=window|#{window_index}]#{T:window-status-format}#[norange]#{?loop_last_flag,,#{E:window-status-separator}},\
+#[range=window|#{window_index} list=focus]#{T:window-status-current-format}#[norange list=on]#{?loop_last_flag,,#{E:window-status-separator}}}\
+#[nolist align=right bg=colour0]#{E:@seg-mode}"
 
 # -- Messages and the command prompt ---------------------------------------
 #
