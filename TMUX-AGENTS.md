@@ -162,11 +162,11 @@ worded in a way `dialog_open` does not know goes unseen.
 | `files/.claude/skills/agent-supervisor/` | the skill, instructions only |
 | `files/.claude/claude-tmux-guard.sh` | the hook behind the guard |
 | `files/.claude/claude-agent-link.sh` | the hook that links an agent to the session it sent a message to |
-| `files/.claude/claude-agent-state.sh` | publishes state and tasks |
+| `files/.claude/claude-agent-state.sh` | publishes state and tasks; watches for an interrupt, which runs no hook |
 | `files/.claude/statusline-command.sh` | publishes model, effort, cost, context |
 | `install_claude_hooks.sh` | wires the hooks into `~/.claude/settings.json`; safe to run again |
 | `files/.tmux/scripts/agent-next`, `agent-rows` | `PREFIX a`, and the agent rows |
-| `tests/test_tmux_guard.py`, `tests/test_agent_link.py` | `python3 -m unittest tests/test_tmux_guard.py tests/test_agent_link.py` |
+| `tests/test_tmux_guard.py`, `tests/test_agent_link.py`, `tests/test_agent_state.py` | `python3 -m unittest tests/test_tmux_guard.py tests/test_agent_link.py tests/test_agent_state.py` |
 
 On a new machine `main.py` links the files and `install_claude_hooks.sh`
 wires the hooks. The Emacs side, the sidebar and the live diff beside an

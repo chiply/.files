@@ -34,6 +34,12 @@
 #   SessionEnd                        -> cleared
 #   SubagentStart, SubagentStop       -> task log only
 #
+# Interrupting Claude, or turning down a permission with Escape, runs no
+# hook.  So while a turn runs, one `--watch' per pane looks at Claude
+# Code's own file on the session, ~/.claude/sessions/PID.json, and sets
+# `idle' once that says so.  The file is not documented: without it the
+# state just stays, as it did before.
+#
 # Tasks: one JSON object per line, {id, kind, status, ...}; a later line
 # with the same id updates the task.  kind is agent (a subagent: path is
 # its transcript, which has a .meta.json with its description beside
@@ -49,6 +55,28 @@ set -uo pipefail
 
 [ -n "${TMUX_PANE:-}" ] || exit 0
 command -v tmux >/dev/null 2>&1 || exit 0
+
+# --watch SESSION: until the turn ends, see whether it was interrupted.
+if [ "${1:-}" = --watch ]; then
+  file="" quiet=0
+  while sleep 1; do
+    case $(tmux show -pqv -t "$TMUX_PANE" @agent_state 2>/dev/null) in
+      working|blocked) ;;
+      *) exit 0 ;;
+    esac
+    [ -n "$file" ] ||
+      file=$(grep -lE "\"sessionId\": *\"$2\"" "$HOME"/.claude/sessions/*.json 2>/dev/null | head -1)
+    [ -f "$file" ] || exit 0
+    # Twice in a row: at the start of a turn the file can lag behind the
+    # hook, and at its end the Stop hook may be about to say `done'.
+    if [[ $(<"$file") =~ \"status\":\ *\"idle\" ]]; then quiet=$((quiet + 1)); else quiet=0; fi
+    [ $quiet -ge 2 ] || continue
+    tmux if -F -t "$TMUX_PANE" '#{m/r:^(working|blocked)$,#{@agent_state}}' \
+      "set -p -t $TMUX_PANE @agent_state idle ; set -p -t $TMUX_PANE @agent_state_at $(date +%s)" 2>/dev/null
+    [ -x "$HOME/.tmux/scripts/agent-rows" ] && "$HOME/.tmux/scripts/agent-rows"
+    exit 0
+  done
+fi
 
 payload=$(cat)
 now=$(date +%s)
@@ -189,4 +217,10 @@ tmux set -p -t "$TMUX_PANE" @agent_state "$state" \; \
      set -p -t "$TMUX_PANE" @agent_name claude \; \
      set -p -t "$TMUX_PANE" @agent_state_at "$now" ${prompt[@]+"${prompt[@]}"} >/dev/null 2>&1
 rows
+
+if [ "$state" = working ] && [ -n "$session" ] &&
+   ! kill -0 "$(tmux show -pqv -t "$TMUX_PANE" @agent_watch 2>/dev/null)" 2>/dev/null; then
+  nohup "$0" --watch "$session" </dev/null >/dev/null 2>&1 &
+  tmux set -p -t "$TMUX_PANE" @agent_watch $! 2>/dev/null
+fi
 exit 0
