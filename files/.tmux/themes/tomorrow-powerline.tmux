@@ -28,6 +28,11 @@
 # ink ladder here, it is not a stoplight.
 # ============================================================================
 
+# tmux 3.8 colours what a theme leaves unstyled from light and dark
+# themes of its own; `terminal' keeps it on the slots, like everything
+# here.  -q: 3.6 has no such option.
+set -gq theme terminal
+
 # -- Window styles -----------------------------------------------------------
 
 setw -g window-style "bg=default"

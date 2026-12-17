@@ -218,6 +218,21 @@ class Recover(unittest.TestCase):
             other.terminate()
             other.wait()
 
+    @unittest.skipUnless(os.environ.get("TR_NEWER_TMUX"), "TR_NEWER_TMUX: a directory with a newer tmux")
+    def test_restore_on_newer_tmux(self):
+        """Saved by this tmux, restored by the one an upgrade brings."""
+        ids = self.build()
+        self.recover("save")
+        self.crash()
+        self.env["PATH"] = os.environ["TR_NEWER_TMUX"] + ":" + self.env["PATH"]
+        self.assertNotEqual(self.run_("tmux", "-L", self.sock, "-V").stdout, subprocess.run(
+            ["tmux", "-V"], capture_output=True, text=True).stdout)
+        done = self.recover("--yes")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual(set(self.where()), set(ids))
+        self.assertEqual(self.tmux("list-panes", "-t", "0:4", "-F", "#{pane_index}").split(), ["1", "2"])
+        self.assertIn("3 it's named", self.tmux("list-windows", "-t", "0", "-F", "#{window_index} #{window_name}"))
+
     def test_dry_run_changes_nothing(self):
         self.build()
         self.recover("save")
