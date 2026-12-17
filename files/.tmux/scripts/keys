@@ -1,0 +1,758 @@
+#!/usr/bin/env python3
+"""keys: every tmux key binding on one sheet, grouped by where it comes from.
+
+  keys open CLIENT [--pick]   (PREFIX ?) the sheet in a popup on CLIENT; a
+                          key picked there is pressed on CLIENT after it
+                          closes.  --pick: the picker straight away
+                          (PREFIX BSpace)
+  keys view OUT           inside that popup: the sheet in less; p picks
+  keys sheet [--all] [--width N] [--plain]   print the sheet
+  keys detail ID          what one binding is, for the picker's preview
+  keys check              your own bindings with no note (exit 1 if any)
+
+Every command takes -L NAME first, to talk to the tmux server on that socket.
+
+Where a key comes from:
+  tmux     tmux binds it so itself: a throwaway server started with no
+           config, on its own socket, says what tmux's own keys are (cached
+           per tmux version in ~/.cache/tmux-keys)
+  PLUGIN   its command runs something in ~/.tmux/plugins/PLUGIN/, or a
+           plugin's own program (tmux-fingers from Homebrew)
+  yours    anything else: your config, or a script of yours
+
+A note on a binding (bind -N "Section: what it does") gives it its section
+and its description; tmux's own keys carry tmux's notes.  Without a note a
+key is described from a table of plugin scripts below, or from its command.
+
+What's new: the keys seen are kept in ~/.local/state/tmux-keys/seen.json.
+A key that appears, or whose command changes, is marked for a week, and one
+that goes is listed for a week.  The first run takes everything as seen.
+"""
+
+import json
+import os
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+
+SOCKET = []   # ["-L", NAME] from the command line
+SEP = "~|k|~"
+FMT = SEP.join(["#{key_table}", "#{key_string}", "#{key_note}", "#{key_command}"])
+WEEK = 7 * 24 * 3600
+HOME = os.path.expanduser("~")
+
+# The prominence ladder, in ANSI slots only, as on the status bar: the
+# terminal's theme decides the greys.
+INK, MID, SUBTLE = "\033[37m", "\033[97m", "\033[90m"
+BOLD, REV, RESET = "\033[1m", "\033[7m", "\033[0m"
+SLANT_L, SLANT_R = "\ue0ba", "\ue0bc"
+
+# Plugin keys that come with no note: what they do, by a piece of their
+# command.  The first match wins, so the longer pieces come first.
+DESCRIBE = [
+    ("tmux-fingers start --mode jump", "hints: jump to a match in copy mode"),
+    ("tmux-fingers start", "hints: copy a match; Shift pastes, Ctrl opens"),
+    ("extrakto/scripts/open.sh", "pick text on screen to insert or copy"),
+    ("tmux-fuzzback/scripts/fuzzback.sh", "fuzzy search the scrollback"),
+    ("tmux-fzf/scripts/session.sh", "switch session with fzf"),
+    ("tmux-fzf/scripts/window.sh", "switch window with fzf"),
+    ("tmux-fzf/main.sh", "fzf menus: sessions, windows, panes, commands"),
+    ("tmux-fzf-url/fzf-url.sh", "open a URL on screen"),
+    ("tmux-notify/scripts/notify.sh true true", "notify and Telegram when it ends, then focus"),
+    ("tmux-notify/scripts/notify.sh false true", "notify and Telegram when the command ends"),
+    ("tmux-notify/scripts/notify.sh", "notify when the command ends"),
+    ("tmux-notify/scripts/cancel.sh", "stop watching this pane"),
+    ("tpm/bindings/install_plugins", "install the plugins listed"),
+    ("tpm/bindings/update_plugins", "update plugins"),
+    ("tpm/bindings/clean_plugins", "remove plugins no longer listed"),
+    ("tmux-yank/scripts/copy_line.sh", "copy the command line"),
+    ("tmux-yank/scripts/copy_pane_pwd.sh", "copy the pane's folder"),
+    ("tmux-yank", "copy the selection to the clipboard"),
+]
+
+# Programs that are plugins without living in ~/.tmux/plugins.
+PROGRAMS = [("tmux-fingers", "tmux-fingers")]
+
+SECTIONS = [
+    ("Sessions", "new-session kill-session detach-client detach switch-client switchc "
+                 "rename-session choose-client attach-session lock-session lock-client"),
+    ("Windows", "new-window kill-window select-window next-window previous-window "
+                "last-window rename-window move-window swap-window find-window "
+                "rotate-window link-window unlink-window respawn-window"),
+    ("Panes", "split-window select-pane kill-pane resize-pane swap-pane break-pane "
+              "join-pane display-panes last-pane respawn-pane new-pane"),
+    ("Layout", "select-layout next-layout previous-layout"),
+    ("Copy", "copy-mode paste-buffer choose-buffer list-buffers delete-buffer "
+             "clear-history"),
+]
+SECTION_OF = {c: s for s, cs in SECTIONS for c in cs.split()}
+SECTION_ORDER = ["Agents", "Sessions", "Windows", "Panes", "Layout", "Popups",
+                 "Copy", "Bar", "Recover", "Misc"]
+MOUSE = re.compile(r"Mouse|Wheel|Click|Scrollbar")
+NOTE = re.compile(r"^([A-Z][A-Za-z ]{1,15}): (.+)$")
+
+
+# -- tmux --------------------------------------------------------------------
+
+def tmux_bin():
+    return shutil.which("tmux") or "/opt/homebrew/bin/tmux"
+
+
+def tmux(*args, socket=None):
+    cmd = [tmux_bin()] + (["-L", socket] if socket else SOCKET) + list(args)
+    try:
+        p = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                           universal_newlines=True, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        return 1, ""
+    return p.returncode, p.stdout
+
+
+def parse(text):
+    """Rows of list-keys -F FMT.  A command can run over several lines (tmux's
+    own menus do): those lines carry on the row before."""
+    out = []
+    for line in text.splitlines():
+        parts = line.split(SEP, 3)
+        if len(parts) == 4:
+            out.append(list(parts))
+        elif out:
+            out[-1][3] += " " + line.strip()
+    return [tuple(r) for r in out]
+
+
+def stock_keys(version):
+    """{(table, key): (note, command)} for tmux's own keys, from a server
+    started with no config on a socket of our own, which this kills."""
+    cache_dir = os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.join(HOME, ".cache"),
+                             "tmux-keys")
+    cache = os.path.join(cache_dir, "stock-%s.txt" % re.sub(r"[^\w.-]", "_", version))
+    try:
+        with open(cache, encoding="utf-8") as f:
+            text = f.read()
+    except OSError:
+        text = ""
+        rc, v = tmux("-V", socket="keys-v-%d" % os.getpid())
+        if v.strip() == "tmux " + version:
+            sock = "keys-stock-%d" % os.getpid()
+            rc, text = tmux("-f", os.devnull, "start-server", ";", "list-keys", "-F", FMT,
+                            socket=sock)
+            tmux("kill-server", socket=sock)
+            try:   # it exits by itself with no sessions, leaving its socket file
+                os.remove(os.path.join(os.environ.get("TMUX_TMPDIR") or "/tmp",
+                                       "tmux-%d" % os.getuid(), sock))
+            except OSError:
+                pass
+            if rc != 0 or SEP not in text:
+                text = ""
+            else:
+                try:
+                    os.makedirs(cache_dir, exist_ok=True)
+                    with open(cache + ".new", "w", encoding="utf-8") as f:
+                        f.write(text)
+                    os.replace(cache + ".new", cache)
+                except OSError:
+                    pass
+    return {(t, k): (n, c) for t, k, n, c in parse(text)}
+
+
+# -- where your bindings are written -------------------------------------------
+
+def config_files():
+    files = [os.path.join(HOME, ".tmux.conf")]
+    for d in (os.path.join(HOME, ".tmux"), os.path.join(HOME, ".tmux", "themes")):
+        try:
+            files += sorted(os.path.join(d, f) for f in os.listdir(d)
+                            if f.endswith((".conf", ".tmux")))
+        except OSError:
+            pass
+    return files
+
+
+def defined_at():
+    """{(table, key): "~/.tmux.conf:123"} for the bind lines in your config."""
+    where = {}
+    for path in config_files():
+        try:
+            with open(path, encoding="utf-8") as f:
+                lines = f.read().splitlines()
+        except (OSError, UnicodeDecodeError):
+            continue
+        short = path.replace(HOME, "~", 1)
+        for i, line in enumerate(lines, 1):
+            m = re.match(r"\s*bind(?:-key)?\s+(.*)$", line)
+            if not m:
+                continue
+            try:
+                lex = shlex.shlex(m.group(1), posix=True, punctuation_chars=False)
+                lex.whitespace_split = True
+                words = []
+                for w in lex:
+                    words.append(w)
+                    if len(words) > 8:
+                        break
+            except ValueError:
+                words = m.group(1).split()
+            table, j = "prefix", 0
+            while j < len(words) and words[j].startswith("-") and len(words[j]) > 1:
+                flag = words[j]
+                if flag == "-n":
+                    table = "root"
+                elif flag in ("-T", "-N"):
+                    if flag == "-T" and j + 1 < len(words):
+                        table = words[j + 1]
+                    j += 1
+                j += 1
+            if j < len(words):
+                where.setdefault((table, words[j]), "%s:%d" % (short, i))
+    return where
+
+
+# -- the bindings --------------------------------------------------------------
+
+class Key:
+    __slots__ = ("table", "key", "note", "cmd", "source", "origin", "section", "text",
+                 "where", "stock", "via", "mark", "since")
+
+    @property
+    def id(self):
+        return "%s %s" % (self.table, self.key)
+
+
+def plugin_of(cmd):
+    if re.search(r"copy-pipe(?:-and-cancel|-no-clear)? .*(pbcopy|xclip|xsel|wl-copy|clip\.exe|"
+                 r"paste-buffer -p)", cmd) and os.path.isdir(
+                     os.path.join(HOME, ".tmux", "plugins", "tmux-yank")):
+        return "tmux-yank", "~/.tmux/plugins/tmux-yank"
+    m = re.search(r"\.tmux/plugins/([^/\s\"'\\]+)/", cmd)
+    if m:
+        return m.group(1), "~/.tmux/plugins/" + m.group(1)
+    for piece, name in PROGRAMS:
+        if piece in cmd:
+            brew = re.search(r"/(?:opt/homebrew|usr/local)/\S*%s\b" % re.escape(piece), cmd)
+            return name, ("Homebrew" if brew else name)
+    return None, None
+
+
+def section_of(cmd):
+    if re.search(r"\bsend(-keys)? -X\b", cmd):
+        return "Copy"
+    m = re.match(r"choose-tree\b(.*)", cmd)
+    if m:
+        return "Windows" if "-w" in m.group(1) else "Sessions"
+    for word in re.findall(r"[a-z]+(?:-[a-z]+)+", cmd):
+        if word in SECTION_OF:
+            return SECTION_OF[word]
+    return "Misc"
+
+
+def summary(cmd):
+    return clip(_summary(" ".join(cmd.split())), 70)
+
+
+def _summary(cmd):
+    m = re.search(r"\bsend(?:-keys)? -X (?:-N \d+ )?([\w-]+)", cmd)
+    if m:
+        return m.group(1).replace("-", " ")
+    m = re.match(r"run(?:-shell)?(?: -b)? (.*)", cmd)
+    if m:
+        rest = m.group(1).strip("\"' ").replace("\\\"", "\"").replace("\\~", "~")
+        first = rest.split()[0] if rest.split() else rest
+        return "runs " + os.path.basename(first.strip("\"'")) + rest[len(first):]
+    return cmd
+
+
+def describe(cmd):
+    for piece, text in DESCRIBE:
+        if piece in cmd:
+            return text
+    return None
+
+
+def lower_first(s):
+    return s[:1].lower() + s[1:] if s[:1].isupper() and not s[1:2].isupper() else s
+
+
+def load(all_tables=False):
+    """The bindings to show, tmux's own keys you replaced, and context."""
+    rc, info = tmux("display-message", "-p", SEP.join(
+        ["#{version}", "#{prefix}", "#{prefix2}", "#{mode-keys}"]))
+    if rc != 0:
+        sys.exit("keys: no tmux server")
+    version, prefix, prefix2, mode_keys = (info.rstrip("\n").split(SEP) + [""] * 4)[:4]
+    rc, text = tmux("list-keys", "-F", FMT)
+    rows = parse(text)
+    stock = stock_keys(version)
+    where = defined_at()
+
+    # Tables reached from prefix or root with switch-client -T
+    via = {}
+    for t, k, n, c in rows:
+        m = re.match(r"switch(?:-client|c) -T (\S+)$", c)
+        if t in ("prefix", "root") and m and m.group(1) not in ("prefix", "root"):
+            via.setdefault(m.group(1), (t, k))
+    copy_table = "copy-mode-vi" if mode_keys == "vi" else "copy-mode"
+
+    def shown(t, k):
+        if t in ("prefix", "root") or t in via:
+            return all_tables or not MOUSE.search(k)
+        return all_tables and t == copy_table
+
+    keys = []
+    for t, k, n, c in rows:
+        if not shown(t, k):
+            continue
+        b = Key()
+        b.table, b.key, b.note, b.cmd = t, k, n, c
+        b.via = via.get(t)
+        b.where = where.get((t, k))
+        b.stock = stock.get((t, k))
+        b.mark, b.since = None, 0
+        plugin, origin = plugin_of(c)
+        if b.stock and b.stock[1] == c:
+            b.source, b.origin = "tmux", "tmux " + version
+        elif plugin:
+            b.source, b.origin = plugin, origin
+        else:
+            b.source, b.origin = "yours", "~/.tmux.conf"
+        m = NOTE.match(n)
+        if m:
+            b.section, b.text = m.group(1), m.group(2)
+        else:
+            b.section = section_of(c)
+            text = n or describe(c) or (b.stock[0] if b.source == "tmux" and b.stock else "")
+            b.text = lower_first(text) if text else summary(c)
+        keys.append(b)
+
+    def written(b):
+        if not b.where:
+            return ("~", 0)
+        path, line = b.where.rsplit(":", 1)
+        return (path, int(line))
+    order = {id(b): i for i, b in enumerate(keys)}
+    keys.sort(key=lambda b: (written(b), order[id(b)]) if b.source == "yours"
+              else (("~", 0), order[id(b)]))
+
+    # tmux's own keys that yours or a plugin's took, or that you unbound
+    current = {(b.table, b.key): b for b in keys}
+    bound = {(t, k) for t, k, n, c in rows}
+    replaced = []
+    for (t, k), (n, c) in stock.items():
+        if not shown(t, k) or (t not in ("prefix", "root") and t not in via
+                               and not (all_tables and t == copy_table)):
+            continue
+        now = current.get((t, k))
+        if (t, k) in bound and (not now or now.cmd == c):
+            continue
+        replaced.append((t, k, lower_first(n) if n else summary(c), now))
+    ctx = {"version": version, "prefix": prefix, "prefix2": prefix2,
+           "all": all_tables, "copy_table": copy_table}
+    return keys, replaced, ctx
+
+
+# -- what's new ------------------------------------------------------------------
+
+def state_path():
+    base = os.environ.get("XDG_STATE_HOME") or os.path.join(HOME, ".local", "state")
+    return os.path.join(base, "tmux-keys", "seen.json")
+
+
+def track(keys, now=None):
+    """Mark keys new or changed this week; return the ones gone this week."""
+    now = now or time.time()
+    path = state_path()
+    try:
+        with open(path, encoding="utf-8") as f:
+            state = json.load(f)
+        first = False
+    except (OSError, ValueError):
+        state, first = {"keys": {}, "gone": {}}, True
+    seen, gone = state.setdefault("keys", {}), state.setdefault("gone", {})
+    changed = first
+    ids = set()
+    for b in keys:
+        ids.add(b.id)
+        old = seen.get(b.id)
+        if old is None:
+            seen[b.id] = {"cmd": b.cmd, "since": 0 if first else now, "mark": "new"}
+            gone.pop(b.id, None)
+            changed = True
+        elif old["cmd"] != b.cmd:
+            seen[b.id] = {"cmd": b.cmd, "since": now, "mark": "changed"}
+            changed = True
+        s = seen[b.id]
+        if s.get("text") != b.text or s.get("source") != b.source:
+            s["text"], s["source"] = b.text, b.source
+            changed = True
+        if s["since"] and now - s["since"] < WEEK:
+            b.mark, b.since = s["mark"], s["since"]
+    for kid in [k for k in seen if k not in ids]:
+        old = seen.pop(kid)
+        gone[kid] = {"since": now, "cmd": old["cmd"], "text": old.get("text", ""),
+                     "source": old.get("source", "")}
+        changed = True
+    for kid in [k for k, g in gone.items() if now - g["since"] >= WEEK]:
+        del gone[kid]
+        changed = True
+    if changed:
+        try:
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path + ".new", "w", encoding="utf-8") as f:
+                json.dump(state, f, indent=0, sort_keys=True)
+            os.replace(path + ".new", path)
+        except OSError:
+            pass
+    return [(kid, g) for kid, g in sorted(gone.items())]
+
+
+# -- the sheet -------------------------------------------------------------------
+
+ARROWS = {"Up": "\u2191", "Down": "\u2193", "Left": "\u2190", "Right": "\u2192"}
+
+
+def show_key(k):
+    return re.sub(r"\b(Up|Down|Left|Right)\b", lambda m: ARROWS[m.group(1)], k)
+
+
+def press(b, ctx):
+    """How to press it, as a string for people."""
+    lead = []
+    if b.via:
+        t, k = b.via
+        lead = ([ctx["prefix"]] if t == "prefix" else []) + [k]
+    elif b.table == "prefix":
+        lead = [ctx["prefix"]]
+    return " ".join(lead + [b.key])
+
+
+def clip(s, n):
+    return s if len(s) <= n else s[:max(0, n - 3)].rstrip() + "..."
+
+
+class Paint:
+    def __init__(self, on):
+        self.on = on
+
+    def __call__(self, codes, s):
+        return codes + s + RESET if self.on and s else s
+
+
+def age(since, now):
+    days = int((now - since) // 86400)
+    return "today" if days == 0 else "1 day ago" if days == 1 else "%d days ago" % days
+
+
+def ribbon(p, title):
+    if not p.on:
+        return "[ %s ]" % title
+    return INK + SLANT_L + REV + " " + title + " " + RESET + INK + SLANT_R + RESET
+
+
+def squash(entries):
+    """0 to 9 doing the same for each number: one row."""
+    digits = [b for b in entries if re.fullmatch(r"\d", b.key) and not b.via
+              and re.search(r"\b%s\b" % b.key, b.text)]
+    pattern = {re.sub(r"\b%s\b" % b.key, "N", b.text, count=1) for b in digits}
+    if len(digits) < 3 or len(pattern) != 1:
+        return entries
+    one = Key()
+    one.key, one.via = "%s-%s" % (digits[0].key, digits[-1].key), None
+    one.mark = next((b.mark for b in digits if b.mark), None)
+    one.text = pattern.pop().replace(" N", " by number", 1)
+    out = []
+    for b in entries:
+        if b is digits[0]:
+            out.append(one)
+        elif b not in digits:
+            out.append(b)
+    return out
+
+
+def flow(blocks, width, p):
+    """Sections, side by side in as many columns as fit, like a newspaper."""
+    if not blocks:
+        return []
+    keyw = min(14, max(len(show_key(b.key if not b.via else b.via[1] + " " + b.key))
+                       for _, entries in blocks for b in entries if b is not None) if any(
+        b is not None for _, entries in blocks for b in entries) else 4)
+    gap = 3
+    ncols = max(1, min(4, (width + gap) // (40 + gap)))
+    colw = (width - gap * (ncols - 1)) // ncols
+    rendered = []
+    for name, entries in blocks:
+        entries = squash(entries)
+        lines = [] if len(blocks) == 1 else [(p(BOLD + MID, name), len(name))]
+        for b in entries:
+            k = show_key(b.key if not b.via else b.via[1] + " " + b.key)
+            k = clip(k, keyw)
+            mark = {"new": "+", "changed": "~"}.get(b.mark, " ")
+            desc = clip(b.text, colw - keyw - 3)
+            plain = mark + k.ljust(keyw) + "  " + desc
+            painted = (p(BOLD + INK, mark) if b.mark else " ") + p(BOLD + INK, k.ljust(keyw)) \
+                + "  " + desc
+            lines.append((painted, len(plain)))
+        rendered.append(lines)
+    total = sum(len(r) + 1 for r in rendered) - 1
+    target = -(-total // ncols)
+    cols, col = [], []
+    for r in rendered:
+        if col and len(col) + 1 + len(r) > target and len(cols) < ncols - 1:
+            cols.append(col)
+            col = []
+        if col:
+            col.append(("", 0))
+        col.extend(r)
+    cols.append(col)
+    out = []
+    for i in range(max(len(c) for c in cols)):
+        parts = []
+        for j, c in enumerate(cols):
+            s, w = c[i] if i < len(c) else ("", 0)
+            parts.append(s + (" " * (colw - w) if j < len(cols) - 1 else ""))
+        out.append((" " * gap).join(parts).rstrip())
+    return out
+
+
+def sheet(all_tables=False, width=100, colour=True, now=None):
+    now = now or time.time()
+    keys, replaced, ctx = load(all_tables)
+    # What is new is kept over every table, whichever the sheet shows
+    every = keys if all_tables else load(True)[0]
+    gone = track(every, now)
+    marks = {b.id: (b.mark, b.since) for b in every}
+    for b in keys:
+        b.mark, b.since = marks.get(b.id, (None, 0))
+    p = Paint(colour)
+    new = [b for b in keys if b.mark]
+    head = "tmux keys"
+    info = "%d keys \u00b7 prefix %s%s \u00b7 %s" % (
+        len(keys), ctx["prefix"],
+        (" or " + ctx["prefix2"]) if ctx["prefix2"] not in ("", "None") else "",
+        "%d new this week" % len(new) if new else "nothing new this week")
+    help_ = "/ search \u00b7 a %s \u00b7 p pick and run \u00b7 q close" % (
+        "fewer keys" if all_tables else "all keys")
+    lines = [p(BOLD + INK, head) + "  " + p(SUBTLE, info), p(SUBTLE, help_), ""]
+
+    if new or gone:
+        lines.append(ribbon(p, "What's new this week"))
+        for b in sorted(new, key=lambda b: -b.since):
+            k = press(b, ctx)
+            lines.append(" %s %s  %s  %s" % (
+                p(BOLD + INK, "+" if b.mark == "new" else "~"), p(BOLD + INK, show_key(k)),
+                clip(b.text, max(20, width - len(k) - 40)),
+                p(SUBTLE, "%s \u00b7 %s" % (b.source, age(b.since, now)))))
+        for kid, g in gone:
+            table, key = kid.split(" ", 1)
+            lines.append(" %s %s  %s  %s" % (
+                p(BOLD + INK, "-"), p(BOLD + INK, show_key(key)),
+                clip(g.get("text") or summary(g["cmd"]), max(20, width - len(key) - 50)),
+                p(SUBTLE, "%sgone from %s \u00b7 %s" % (
+                    g["source"] + ", " if g.get("source") else "", table,
+                    age(g["since"], now)))))
+        lines.append("")
+
+    parts = [("prefix", "After the prefix"), ("root", "Without the prefix")]
+    if all_tables:
+        parts.append((ctx["copy_table"], "In copy mode"))
+    for table, title in parts:
+        mine = [b for b in keys if (b.table == table and not b.via)
+                or (b.via and b.via[0] == table)]
+        if not mine:
+            continue
+        lines.append(p(BOLD + MID, title.upper()) + (
+            "  " + p(SUBTLE, ctx["prefix"]) if table == "prefix" else ""))
+        lines.append("")
+        sources = sorted({b.source for b in mine},
+                         key=lambda s: (s != "yours", s == "tmux", s))
+        for source in sources:
+            group = [b for b in mine if b.source == source]
+            origin = group[0].origin
+            lines.append(ribbon(p, source) + "  " + p(SUBTLE, "%d \u00b7 %s" % (len(group), origin)))
+            names = sorted({b.section for b in group},
+                           key=lambda s: (SECTION_ORDER.index(s) if s in SECTION_ORDER
+                                          else len(SECTION_ORDER) - 1, s))
+            blocks = [(n, [b for b in group if b.section == n]) for n in names]
+            if source == "tmux":
+                taken = [r for r in replaced if r[0] == table]
+                if taken:
+                    fake = []
+                    for t, k, text, now_b in taken:
+                        b = Key()
+                        b.key, b.via, b.mark = k, None, None
+                        b.text = text + ((" \u2192 " + (now_b.text if now_b.source == "yours"
+                                                         else now_b.source)) if now_b
+                                         else " (unbound)")
+                        fake.append(b)
+                    blocks.append(("Taken by other keys", fake))
+            lines += flow(blocks, width, p)
+            lines.append("")
+    return "\n".join(lines).rstrip("\n") + "\n", keys, ctx
+
+
+# -- the popup -------------------------------------------------------------------
+
+LESSKEY = "#command\na quit a\np quit p\nq quit q\nQ quit q\n"
+
+
+def private_dir():
+    d = os.path.join(tempfile.gettempdir(), "tmux-keys-%d" % os.getuid())
+    os.makedirs(d, mode=0o700, exist_ok=True)
+    for f in os.listdir(d):
+        try:
+            if time.time() - os.path.getmtime(os.path.join(d, f)) > 3600:
+                os.remove(os.path.join(d, f))
+        except OSError:
+            pass
+    return d
+
+
+def me():
+    return [sys.executable, "-I", os.path.realpath(__file__)] + SOCKET
+
+
+def fzf_bin():
+    return shutil.which("fzf") or next((p for p in ("/opt/homebrew/bin/fzf", "/usr/local/bin/fzf",
+                                                    "/usr/bin/fzf") if os.path.exists(p)), None)
+
+
+def pick(keys, ctx):
+    """The fuzzy picker; returns the id of the key chosen, or None."""
+    fzf = fzf_bin()
+    if not fzf:
+        return None
+    srcw = max(len(b.source) for b in keys)
+    keyw = min(16, max(len(press(b, ctx)) for b in keys))
+    keys = [b for b in keys if not MOUSE.search(b.key)]
+    lines = []
+    for b in keys:
+        lines.append("%s%s  %s  %s%s\t%s" % (
+            INK + BOLD, show_key(press(b, ctx)).ljust(keyw), RESET + SUBTLE + b.source.ljust(srcw),
+            RESET + b.text, (" " + SUBTLE + "+" + RESET) if b.mark else "", b.id))
+    preview = " ".join(shlex.quote(a) for a in me()) + " detail {2}"
+    p = subprocess.run(
+        [fzf, "--ansi", "--delimiter=\t", "--with-nth=1", "--no-sort", "--layout=reverse",
+         "--prompt=keys \u25b8 ", "--tiebreak=begin,length", "--header=Enter presses the key \u00b7 Esc goes back",
+         "--preview", preview, "--preview-window=down,8,wrap,border-top",
+         "--color=fg:-1,bg:-1,hl:7:bold:underline,fg+:7:bold,bg+:0,hl+:7:bold:underline,"
+         "info:8,prompt:7,pointer:7,marker:7,header:8,border:8,gutter:-1,spinner:8"],
+        input="\n".join(lines) + "\n", stdout=subprocess.PIPE, universal_newlines=True)
+    if p.returncode != 0 or not p.stdout.strip():
+        return None
+    return p.stdout.strip().split("\t")[-1]
+
+
+def save_pick(out, keys, ctx, chosen):
+    b = next(b for b in keys if b.id == chosen)
+    with open(out, "w") as f:
+        json.dump({"id": chosen, "press": press(b, ctx).split(" "), "table": b.table}, f)
+
+
+def cmd_view(out, all_tables=False, pick_first=False):
+    lk = os.path.join(private_dir(), "lesskey-%d" % os.getpid())
+    with open(lk, "w") as f:
+        f.write(LESSKEY)
+    try:
+        while True:
+            width = shutil.get_terminal_size((100, 30)).columns - 1
+            text, keys, ctx = sheet(all_tables, width)
+            if pick_first:
+                pick_first = False
+                chosen = pick(keys, ctx)
+                if chosen:
+                    save_pick(out, keys, ctx, chosen)
+                return
+            r = subprocess.run(["less", "-R", "-S", "-c", "--lesskey-src=" + lk,
+                                "-Ps/ search \u00b7 a all \u00b7 p pick \u00b7 q close"],
+                               input=text, universal_newlines=True,
+                               env=dict(os.environ, LESS="", LESSKEY="/dev/null",
+                                        # the bar's slants and icons are private-use
+                                        # characters, which less otherwise hides
+                                        LESSUTFCHARDEF="e000-f8ff:p,f0000-10ffff:p"))
+            if r.returncode == ord("a"):
+                all_tables = not all_tables
+            elif r.returncode == ord("p"):
+                chosen = pick(keys, ctx)
+                if chosen:
+                    save_pick(out, keys, ctx, chosen)
+                    return
+            else:
+                return
+    finally:
+        try:
+            os.remove(lk)
+        except OSError:
+            pass
+
+
+def cmd_open(client, pick_first=False):
+    out = os.path.join(private_dir(), "picked-%d" % os.getpid())
+    view = " ".join(shlex.quote(a) for a in me() + ["view", out]
+                    + (["--pick"] if pick_first else []))
+    tmux("display-popup", "-c", client, "-E", "-w", "94%", "-h", "90%",
+         "-T", " keys ", view)
+    try:
+        with open(out) as f:
+            chosen = json.load(f)
+        os.remove(out)
+    except (OSError, ValueError):
+        return
+    if chosen["table"] in ("copy-mode", "copy-mode-vi"):
+        tmux("display-message", "-c", client, "That one is pressed in copy mode: PREFIX [ first")
+        return
+    tmux("send-keys", "-K", "-c", client, *chosen["press"])
+
+
+def cmd_detail(kid):
+    keys, replaced, ctx = load(True)
+    b = next((b for b in keys if b.id == kid), None)
+    if not b:
+        return
+    print("%s  %s" % (show_key(press(b, ctx)), b.text))
+    print("from %s (%s), section %s, table %s" % (b.source, b.origin, b.section, b.table))
+    if b.where:
+        print("written at " + b.where)
+    if b.stock and b.stock[1] != b.cmd:
+        print("tmux's own: " + (lower_first(b.stock[0]) or summary(b.stock[1])))
+    print("runs: " + b.cmd)
+
+
+def cmd_check():
+    keys, replaced, ctx = load(True)
+    bare = [b for b in keys if b.source == "yours" and not b.note]
+    for b in bare:
+        print("%s %s  %s%s" % (b.table, b.key, b.cmd[:80], ("  (" + b.where + ")") if b.where else ""))
+    return 1 if bare else 0
+
+
+def main(argv):
+    global SOCKET
+    if argv[:1] == ["-L"] and len(argv) > 1:
+        if not argv[1]:
+            sys.exit("keys: -L needs a socket name")
+        SOCKET, argv = ["-L", argv[1]], argv[2:]
+    cmd = argv[0] if argv else "sheet"
+    if cmd == "open" and len(argv) >= 2:
+        cmd_open(argv[1], "--pick" in argv)
+    elif cmd == "view" and len(argv) >= 2:
+        cmd_view(argv[1], "--all" in argv, "--pick" in argv)
+    elif cmd == "sheet":
+        width = int(argv[argv.index("--width") + 1]) if "--width" in argv else \
+            shutil.get_terminal_size((100, 30)).columns - 1
+        text, _, _ = sheet("--all" in argv, width, colour="--plain" not in argv)
+        sys.stdout.write(text)
+    elif cmd == "detail" and len(argv) >= 2:
+        cmd_detail(" ".join(argv[1:]))
+    elif cmd == "check":
+        return cmd_check()
+    else:
+        sys.stderr.write(__doc__)
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

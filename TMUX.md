@@ -26,7 +26,28 @@ For coding agents in tmux, see [TMUX-AGENTS.md](TMUX-AGENTS.md).
 
 ## Keybindings
 
-All bindings use the default prefix (`C-b`) unless marked **no prefix**.
+All bindings use the prefix (`C-,`, or `C-b` where `C-,` cannot be typed)
+unless marked **no prefix**.
+
+### The key sheet: `prefix + ?`
+
+The live answer to "what can I press": every binding the server has, grouped
+by where it comes from (**yours**, each **plugin** by name, **tmux**'s own),
+then by section.  On top, **what's new this week**: keys that appeared,
+changed or went since you last looked, so a config change or a new plugin
+shows itself.  Under tmux's own, **taken by other keys** lists the defaults
+yours or a plugin's replaced.
+
+In the sheet: `/` searches, `a` adds the mouse and copy mode, `p` picks a
+key by what it does and presses it (`prefix + BSpace` goes straight there),
+`q` closes.  `~/.tmux/scripts/keys` does it all; `keys check` lists your own
+bindings that have no note.
+
+**Rule:** every key you bind gets a note, `bind -N "Section: what it does"`.
+The section (Agents, Sessions, Windows, Panes, Popups, Copy, ...) places it
+on the sheet and the rest describes it; `tests/test_tmux_keys.py` fails on a
+bind in `.tmux.conf` without one.  A plugin's key with no note is described
+from the table at the top of the script.
 
 ### Navigation
 
@@ -81,7 +102,6 @@ Managed by [TPM](https://github.com/tmux-plugins/tpm). Install with `prefix + I`
 | **tmux-nerd-font-window-name** | —                      | Nerd font icons in window names                       |
 | **tmux-fuzzback**              | `prefix + /`           | fzf fuzzy search through scrollback buffer            |
 | **tmux-notify**                | —                      | Desktop notification when a long command finishes     |
-| **tmux-command-palette**       | —                      | Searchable command palette (prefix and root tables)   |
 | **sesh**                       | `C-s` / `prefix + T`   | Smart session manager with fzf picker                 |
 
 ## Theme
@@ -162,6 +182,7 @@ palette in both hosts — fitted in one, raw in the other.
 ```
 files/.tmux.conf                    # Main config
 files/.tmux/themes/                 # Theme files
+files/.tmux/scripts/keys            # The key sheet (prefix + ?)
 files/.config/tmux-powerline/       # Powerline segment config
 files/.config/gitmux/gitmux.cfg     # Git segment styling
 ```
