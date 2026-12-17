@@ -47,9 +47,11 @@ cmd-shift-g = 'exec-and-forget open -a Ghostty'
 # knows a bundle once something has opened it by path or Spotlight has indexed
 # it -- the source build in ~/Applications was neither on a fresh machine, so
 # the binding did nothing there (install_emacs_source.sh registers it now).
-# Focus the Emacs window that exists, wherever it is; with none, ask the
-# running daemon for a frame; with no daemon, launch the source build by path.
-cmd-shift-e = '''exec-and-forget PATH="/opt/homebrew/bin:$PATH"; id=$(aerospace list-windows --monitor all --app-bundle-id org.gnu.Emacs --format '%{window-id}' | head -n1); ec="$HOME/Applications/EmacsSrc.app/Contents/MacOS/bin/emacsclient"; if [ -n "$id" ]; then aerospace focus --window-id "$id"; elif [ -x "$ec" ] && "$ec" -s src -e t >/dev/null 2>&1; then "$ec" -s src -n -c; else open -a "$HOME/Applications/EmacsSrc.app" || open -a Emacs; fi'''
+# Focus the Emacs window that exists, wherever it is.  AeroSpace lists none
+# when its CLI was upgraded and the running app was not (restart it), so then
+# have the daemon raise its own frame, and make one only if it has none; with
+# no daemon, launch the source build by path.
+cmd-shift-e = '''exec-and-forget PATH="/opt/homebrew/bin:$PATH"; id=$(aerospace list-windows --monitor all --app-bundle-id org.gnu.Emacs --format '%{window-id}' | head -n1); ec="$HOME/Applications/EmacsSrc.app/Contents/MacOS/bin/emacsclient"; if [ -n "$id" ]; then aerospace focus --window-id "$id"; elif [ -x "$ec" ] && r=$("$ec" -s src -e '(let ((fs (delq nil (mapcar (lambda (f) (and (display-graphic-p f) (null (frame-parent f)) (not (equal (frame-parameter f (quote name)) "command-palette")) f)) (frame-list))))) (when fs (make-frame-visible (car fs)) (select-frame-set-input-focus (car fs)) t))' 2>/dev/null); then [ "$r" = t ] || "$ec" -s src -n -c; else open -a "$HOME/Applications/EmacsSrc.app" || open -a Emacs; fi'''
 cmd-shift-c = 'exec-and-forget open -a "Vivaldi"'
 cmd-shift-l = 'exec-and-forget open -a Logseq'
 cmd-shift-m = 'exec-and-forget open -a Messages'
