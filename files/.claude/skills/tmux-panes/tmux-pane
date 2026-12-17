@@ -101,9 +101,32 @@ link() {
   else tmux set -pu -t "$self" @agent_links; fi 2>/dev/null
 }
 
-# type_text ID TEXT: type TEXT, then Enter.
+# Whether TEXT still sits in the input box of agent pane $1, unsent.  The
+# box is what follows the last prompt sign: Claude Code's is between two
+# rules, which tells it from the prompts above; Codex's sign is its own.
+unsent() {
+  local box tail=${2%"${2##*[![:space:]]}"}
+  tail=$(tr -d '[:space:]' <<<"${tail##*$'\n'}")
+  [ ${#tail} -le 24 ] || tail=${tail: -24}
+  box=$(tmux capture-pane -p -J -t "$1" 2>/dev/null | awk '
+    index($0, "❯") == 1 && index(last, "──") == 1 { box = ""; on = 1; ruled = 1 }
+    index($0, "›") == 1 { box = ""; on = 1; ruled = 0 }
+    on && ruled && index($0, "──") == 1 { on = 0 }
+    on { box = box $0 }
+    { last = $0 }
+    END { print (ruled ? "ruled" : "open") box }' | tr -d '[:space:]')
+  case $box in *"[Pastedtext"*|*"[PastedContent"*) return 0 ;; esac
+  # Without a rule below, the box runs on into the footer, where a short
+  # text could be found by chance.
+  [[ $box == ruled* || ${#tail} -ge 12 ]] && [ -n "$tail" ] && [[ ${box#ruled} == *"$tail"* ]]
+}
+
+# type_text ID TEXT: type TEXT, then Enter.  An agent that is slow to read
+# can take the Enter for part of a paste and put a newline in its box, so
+# there see that the box empties, and press it again if not.
 type_text() {
-  local id=$1 text=$2 buf="tmux-pane-$$"
+  local id=$1 text=$2 buf="tmux-pane-$$" agent="" try i
+  is_agent "$id" && agent=1
   no_dialog "$id"
   if [[ $text == *$'\n'* ]]; then
     # Bracketed, so that its newlines do not submit it piecemeal.
@@ -111,10 +134,21 @@ type_text() {
   else
     tmux send-keys -t "$id" -l -- "$text"
   fi
+  if [ -n "$agent" ]; then
+    for i in 1 2 3 4 5 6 7 8 9 10; do unsent "$id" "$text" && break; sleep 0.2; done
+  fi
   sleep 0.3
-  # A dialog can have opened meanwhile; Enter would answer it.
-  no_dialog "$id"
-  tmux send-keys -t "$id" Enter
+  for try in 1 2 3 4; do
+    # A dialog can have opened meanwhile; Enter would answer it.
+    no_dialog "$id"
+    tmux send-keys -t "$id" Enter
+    [ -n "$agent" ] || return 0
+    for i in 1 2 3 4 5; do
+      sleep 0.2
+      unsent "$id" "$text" || return 0
+    done
+  done
+  die "not sent: the text is in the input box of $id, but Enter does not submit it. Do not type it again; ask the user to press Enter there" 1
 }
 
 # open_pane MODE NAME CWD CMD: a detached pane running CMD; prints its id.
