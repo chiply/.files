@@ -11,7 +11,7 @@
 #   @sb-k8s    the kubectl context
 #   @sb-vpn    the VPN interface that is up
 #   @sb-np     what Spotify is playing
-#   @sb-batt   the battery
+#   @sb-batt   the battery, only off the charger
 #
 # An empty option hides its segment.  `status-cache' refreshes all of
 # them (a loop in ~/.tmux.conf runs it every 15 seconds); `status-cache
@@ -110,7 +110,9 @@ batt_segment() {
     *"; charging"*|*"; charged"*|*"; finishing"*) icon=$(printf '\363\260\202\204') ;;  # plugged in
     *) icon=$(printf '\363\260\201\271') ;;
   esac
-  set_global @sb-batt "$icon $pct%"
+  # On the charger it is nothing to look at.
+  case "$line" in *"; discharging"*) ;; *) icon="" ;; esac
+  set_global @sb-batt "${icon:+$icon $pct%}"
   # Low and off the charger: the theme steps the segment up to ink.
   case "$line" in
     *"; discharging"*) [ "$pct" -le 20 ] && low=1 ;;

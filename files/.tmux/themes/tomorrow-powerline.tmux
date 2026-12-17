@@ -43,11 +43,16 @@ setw -g window-active-style "bg=default"
 set -g pane-border-style "fg=colour0"
 set -g pane-active-border-style "fg=colour7"
 set -g pane-border-status top
-# The active pane's number is an inverse pill, the others' are subtle;
+# The active pane's number is an ink ribbon, the others' are subtle;
 # the title is mid and the command subtle, both readable (the command
 # was colour0, a 1.5 wash: decoration, not text).  Every colour change
 # resets to default first, so no attribute leaks into the next field.
-set -g pane-border-format " #{?pane_active,#[fg=colour7#,reverse#,bold] #{pane_index} ,#[fg=colour8] #{pane_index} }#[default,fg=colour15] #{pane_title} #[default,fg=colour8]#{pane_current_command} #{?window_zoomed_flag,#[default#,fg=colour7#,bold] ZOOM ,}#[default]#{E:@agent-border}"
+set -g pane-border-format " #{?pane_active,#[fg=colour7]\ue0ba#[reverse#,bold] #{pane_index} #[noreverse#,nobold]\ue0bc,#[fg=colour8] #{pane_index} }#[default,fg=colour15] #{pane_title} #[default,fg=colour8]#{pane_current_command} #{?window_zoomed_flag,#[default#,fg=colour7#,bold] ZOOM ,}#[default]#{E:@dead}#{E:@agent-border}"
+
+# A pane whose program ended stays (remain-on-exit) and says how;
+# PREFIX R starts it again.
+set -g @dead "#{?pane_dead,#[fg=colour7#,reverse#,bold] EXIT #{?pane_dead_signal,#{pane_dead_signal},#{pane_dead_status}} #[default] ,}"
+set -g remain-on-exit-format "#[fg=colour8] exited #{?pane_dead_signal,on signal #{pane_dead_signal},with #{pane_dead_status}} at #{t/f/%H#:%M:pane_dead_time} · PREFIX R starts it again"
 
 # -- Agent state -------------------------------------------------------------
 #
@@ -61,7 +66,7 @@ set -g pane-border-format " #{?pane_active,#[fg=colour7#,reverse#,bold] #{pane_i
 
 set -g @agent-border "#{?#{==:#{@agent_state},blocked},#[fg=colour7#,reverse#,bold] BLOCKED #[default],#{?#{==:#{@agent_state},done},#[fg=colour7#,bold] done #[default],#{?#{==:#{@agent_state},working},#[fg=colour15] working #[default],#{?#{==:#{@agent_state},idle},#[fg=colour8] idle #[default],}}}}"
 
-# The agents rows (status-format[1..4]) are laid out by
+# The agents rows (status-format[2..4]) are laid out by
 # ~/.tmux/scripts/agent-rows, run from ~/.tmux.conf's hooks: a format
 # cannot wrap.  It labels a chip with this: the name an agent gave a
 # pane it opened (tmux-pane --name), else the pane title (Claude Code
@@ -75,17 +80,24 @@ set-hook -g pane-focus-in[70] 'if -F "#{==:#{@agent_state},done}" "set -p @agent
 
 # -- Status bar ------------------------------------------------------------
 #
-# Three rows, from the outside in, all plain formats: tmux draws them
-# without running anything, so they cost nothing per client (every
-# tmuxel buffer in Emacs is one).  What a format cannot know -- git, the
-# kubectl context, the VPN, Spotify, the battery -- comes from @sb-*
-# options that ~/.tmux/scripts/status-cache fills once for the server;
-# an empty option hides its segment.
+# Two rows, all plain formats: tmux draws them without running anything,
+# so they cost nothing per client (every tmuxel buffer in Emacs is one).
+# What a format cannot know -- git, the kubectl context, the VPN,
+# Spotify, the battery, the agents' totals -- comes from @sb-* options
+# that ~/.tmux/scripts/status-cache and agent-rows fill once for the
+# server; an empty option hides its segment.
 #
-#   row 0  machine  host, now playing                   battery, date, time
-#   row 1  place    directory, git                      kubectl, VPN
-#   row 2  windows  session, then its windows as tabs   PREFIX / COPY
+#   row 0  where you are, the agents that want you    now playing, battery, k8s, VPN, date, time
+#   row 1  the session, its windows as tabs           SYNC / PREFIX / COPY
 #
+# Only what is worth a look is there: the battery off the charger, the
+# agents when one is blocked or done, now playing on a wide client, the
+# date and time outside Emacs (whose own bar has a clock).
+#
+# Click: the agents jump to the one that wants you most, the session
+# lists the sessions, git shows the repository, kubectl opens k9s
+# (MouseDown1Status in ~/.tmux.conf).
+
 # Every segment is a ribbon with slanted edges, the diagonal gap between
 # two of them being the page.  Sharp and slanted on purpose: the Emacs
 # tab bar, right above when tmux runs in an Emacs buffer, is rounded
@@ -114,26 +126,37 @@ set -g @l15 "#[fg=colour15,bg=default]\ue0ba#{E:@t15}"
 set -g @r15 "#[nobold,noreverse,fg=colour15,bg=default]\ue0bc"
 
 # A low battery off the charger steps up to ink.
-set -g @seg-host "#[fg=colour7,bg=colour0] \uf109 #h #{E:@r0}"
 set -g @seg-np "#{E:@l0} #{@sb-np} #{E:@r0}"
 set -g @seg-batt "#{?#{@sb-batt-low},#[fg=colour7#,bg=default]\ue0ba#[fg=colour0#,bg=colour7#,bold] #{@sb-batt} #[nobold#,fg=colour7#,bg=default]\ue0bc,#{E:@l0} #{@sb-batt} #{E:@r0}}"
 # Times go through T:, not E:: only T: applies strftime.
 set -g @seg-date "#{E:@l0} \uf073 %a %d %b #{E:@r0}"
 set -g @seg-time "#{E:@l0}#[bold] %H:%M "
-set -g @seg-dir "#{E:@t15}#[bold] \uf07c #{=/-60/…:#{s|^$HOME|~|:pane_current_path}} #{E:@r15}"
-# Darker than the wash of the strip right below them.
-set -g @seg-k8s "#{E:@l15} \U000F10FE #{@sb-k8s} "
-set -g @seg-vpn "#{E:@l15} \U000F183E #{@sb-vpn} "
 
-set -g status-format[0] "\
-#[align=left]#{E:@seg-host}#{?#{@sb-np},#{E:@seg-np},}\
-#[align=right]#{?#{@sb-batt},#{E:@seg-batt},}#{T:@seg-date}#{T:@seg-time}"
+# The agents that want you, in every session: blocked (ink, with how
+# long the first of them has waited) and done but not looked at (wash).
+# agent-rows keeps the totals; the age is worked out here, so it ticks.
+set -g @now "%s"
+set -g @blocked-for "#{e|-|:#{T:@now},#{@sb-blocked-at}}"
+set -g @blocked-age "#{?#{e|<|:#{E:@blocked-for},60},now,#{?#{e|<|:#{E:@blocked-for},3600},#{e|/|:#{E:@blocked-for},60}m,#{e|/|:#{E:@blocked-for},3600}h}}"
+set -g @seg-agents "#[range=user|agents]\
+#{?#{@sb-blocked},#[fg=colour7#,bg=default]\ue0ba#[reverse#,bold] \uf06a #{@sb-blocked} blocked · #{E:@blocked-age} #[noreverse#,nobold]\ue0bc,}\
+#{?#{@sb-done},#{E:@l0} \uf00c #{@sb-done} done #{E:@r0},}#[norange]"
+# Inside Emacs: tmuxel's sessions.
+set -g @in-emacs "#{m:_tmuxel_*,#{session_name}}"
+set -g @seg-dir "#{E:@t15}#[bold] \uf07c #{=/-40/…:#{s|^$HOME|~|:pane_current_path}} #{E:@r15}"
+# Darker than the wash of the strip right below them.
+set -g @seg-k8s "#[range=user|k8s]#{E:@l15} \U000F10FE #{@sb-k8s} #{E:@r15}#[norange]"
+set -g @seg-vpn "#{E:@l15} \U000F183E #{@sb-vpn} #{E:@r15}"
 
 # Git has no ribbon: it carries the most text, in three rungs of its own
 # that need the whole contrast of the page.
-set -g status-format[1] "\
-#[align=left]#{E:@seg-dir}#{?#{@sb-git}, #{@sb-git},}#[default]\
-#[align=right]#{?#{@sb-k8s},#{E:@seg-k8s}#{?#{@sb-vpn},#{E:@r15},},}#{?#{@sb-vpn},#{E:@seg-vpn},}"
+# Git has no ribbon: it carries the most text, in three rungs of its own
+# that need the whole contrast of the page.
+set -g status-format[0] "\
+#[align=left]#{E:@seg-dir}#[range=user|git]#{?#{@sb-git}, #{@sb-git},}#[norange default] #{E:@seg-agents}\
+#[align=right]#{?#{&&:#{@sb-np},#{e|>=:#{client_width},170}},#{E:@seg-np},}\
+#{?#{@sb-batt},#{E:@seg-batt},}#{?#{@sb-k8s},#{E:@seg-k8s},}#{?#{@sb-vpn},#{E:@seg-vpn},}\
+#{?#{E:@in-emacs},,#{T:@seg-date}#{T:@seg-time}}"
 
 # What a window is called.  One running an agent whose name tmux made up
 # (they would all read "claude.exe") goes by the agent's task, which is
@@ -149,26 +172,27 @@ set -g @win-mark "#{?#{==:#{@agent_state},blocked},\uf06a ,#{?#{==:#{@agent_stat
 set -g @win-share "#{e|-|:#{e|/|:#{e|-|:#{client_width},24},#{session_windows}},7}"
 set -g @win-cap "#{?#{e|<|:#{E:@win-share},8},8,#{?#{e|>|:#{E:@win-share},24},24,#{E:@win-share}}}"
 
-# On the strip a subtle index would be too faint: it is mid there.  An
+# On the strip a subtle index would be too faint: it is mid there, and
+# ink on the window you were in before (PREFIX b goes back to it).  An
 # agent that is blocked or done, and a bell, make the name bold.
 # The current tab is ink, a ribbon like the others.  Beside it the
 # divider is a blank: its own edges do that.
 set -g window-status-separator "#[fg=colour8,bg=colour0]#{?#{||:#{window_active},#{==:#{e|+|:#{window_index},1},#{active_window_index}}},,\ue0bb}"
 set -g window-status-format "\
-#[fg=colour15,bg=colour0] #I \
-#{?#{||:#{window_bell_flag},#{m/r:blocked|done,#{@agent_state}}},#[fg=colour7#,bold],#[fg=colour7]}\
+#{?window_last_flag,#[fg=colour7#,bg=colour0#,bold],#[fg=colour15#,bg=colour0]} #I #[nobold]\
+#{?#{||:#{window_bell_flag},#{||:#{==:#{@agent_state},blocked},#{==:#{@agent_state},done}}},#[fg=colour7#,bold],#[fg=colour7]}\
 #{E:@win-mark}#{=/#{E:@win-cap}/…:#{E:@win-name}}#{?window_bell_flag, \uf0f3,}#[nobold] "
 set -g window-status-current-format "\
 #[fg=colour7,bg=colour0]\ue0ba#[fg=colour7,bg=default,reverse,bold] #I \
 #{E:@win-mark}#{=/#{e|+|:#{E:@win-cap},10}/…:#{E:@win-name}}#{?window_zoomed_flag, \uf531,} \
 #[nobold,noreverse,fg=colour7,bg=colour0]\ue0bc"
 
-# The session heads the strip.  PREFIX and COPY show at the far end, only
-# while they are on, where they do not push the tabs along.
-set -g @seg-session "#[fg=colour7,bg=default,reverse,bold] \uf489 #{?session_grouped,#{session_group},#S} #[nobold,noreverse,fg=colour7,bg=colour0]\ue0bc"
-set -g @seg-mode "#{?client_prefix,#[fg=colour7#,bg=colour0]\ue0ba#[fg=colour0#,bg=colour7#,bold] PREFIX ,#{?pane_in_mode,#[fg=colour15#,bg=colour0]\ue0ba#[fg=colour0#,bg=colour15#,bold] COPY ,}}#[nobold]"
+# The session heads the strip.  SYNC (typing into every pane), PREFIX and
+# COPY show at the far end, only while they are on, where they do not push the tabs along.
+set -g @seg-session "#[range=user|sessions]#[fg=colour7,bg=default,reverse,bold] \uf489 #{?session_grouped,#{session_group},#S} #[nobold,noreverse,fg=colour7,bg=colour0]\ue0bc#[norange]"
+set -g @seg-mode "#{?pane_synchronized,#[fg=colour7#,bg=colour0]\ue0ba#[fg=colour0#,bg=colour7#,bold] SYNC #[nobold#,fg=colour7#,bg=colour0]\ue0bc,}#{?client_prefix,#[fg=colour7#,bg=colour0]\ue0ba#[fg=colour0#,bg=colour7#,bold] PREFIX ,#{?pane_in_mode,#[fg=colour15#,bg=colour0]\ue0ba#[fg=colour0#,bg=colour15#,bold] COPY ,}}#[nobold]"
 
-set -g status-format[2] "\
+set -g status-format[1] "\
 #[fill=colour0,bg=colour0,align=left]#{E:@seg-session}\
 #[list=on align=left]#[list=left-marker]#[fg=colour7,bg=colour0]‹#[list=right-marker]#[fg=colour7,bg=colour0]›#[list=on]\
 #{W:#[range=window|#{window_index}]#{T:window-status-format}#[norange]#{?loop_last_flag,,#{E:window-status-separator}},\

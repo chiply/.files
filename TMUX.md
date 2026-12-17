@@ -6,10 +6,10 @@ For coding agents in tmux, see [TMUX-AGENTS.md](TMUX-AGENTS.md).
 
 - **True color** with Ghostty support (`xterm-ghostty:Tc`)
 - **Extended keys** (CSI-u) for Ctrl-Tab / Shift-Ctrl-Tab in Ghostty
-- Three-row status bar: the machine, the place, then the windows as tabs on one
-  strip. Drawn entirely in **ANSI slots**, so it follows the Emacs theme (see
-  [Theme](#theme)). Slanted ribbons, against the Emacs
-  tab bar's rounded pills
+- Two-row status bar: where you are and the agents that want you, then the
+  windows as tabs on one strip. Drawn entirely in **ANSI slots**, so it follows
+  the Emacs theme (see [Theme](#theme)). Slanted ribbons, against the Emacs tab
+  bar's rounded pills. Click the agents, the session, git or kubectl
 - Pane borders show index, title, and current command
 - Panes take the terminal's own background (`bg=default`), so the page shows
   through rather than being painted over
@@ -63,6 +63,8 @@ All bindings use the default prefix (`C-b`) unless marked **no prefix**.
 |-----|-------------------|
 | `r` | Reload config     |
 | `b` | Toggle status bar |
+| `R` | Start a dead pane's program again |
+| `D` | Pane lines off / on (softer panes) |
 
 ## Plugins
 

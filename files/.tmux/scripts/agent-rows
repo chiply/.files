@@ -24,6 +24,25 @@ export LC_ALL=${LC_ALL:-en_US.UTF-8}
 command -v tmux >/dev/null 2>&1 || exit 0
 tmux list-sessions >/dev/null 2>&1 || exit 0
 
+# The bar's totals, whether or not the rows are on: agents blocked (and
+# since when the first of them), and agents done that you have not
+# looked at.  Set only when they change: a set redraws every client.
+summary() {
+  local totals cur
+  totals=$(tmux list-panes -a -F '#{session_name} #{@agent_state} #{@agent_state_at}' 2>/dev/null | awk '
+    $1 ~ /^_tmuxel_/ { next }
+    $2 == "blocked" { b++; if (!at || $3 < at) at = $3 }
+    $2 == "done" { d++ }
+    END { printf "%s %s %s", b + 0, (at ? at : 0), d + 0 }')
+  set -- $totals
+  [ "$1" = 0 ] && set -- "" "" "$3"
+  [ "$3" = 0 ] && set -- "$1" "$2" ""
+  cur=$(tmux display -p '#{@sb-blocked}|#{@sb-blocked-at}|#{@sb-done}' 2>/dev/null)
+  [ "$cur" = "$1|$2|$3" ] ||
+    tmux set -g @sb-blocked "$1" \; set -g @sb-blocked-at "$2" \; set -g @sb-done "$3" >/dev/null 2>&1
+}
+summary
+
 base=$(tmux show -gqv @status-rows)
 case "$base" in [1-4]) ;; *) base=1 ;; esac
 max_rows=$((5 - base))
