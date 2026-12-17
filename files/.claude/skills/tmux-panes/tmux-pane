@@ -308,6 +308,14 @@ case $cmd in
     done
     ;;
 
+  linked)
+    # For claude-agent-link.sh: a message reached PANE some other way.
+    [ $# -eq 1 ] || die "linked PANE"
+    id=$(resolve "$1") || exit $?
+    [ "$id" = "$self" ] || link message "$id" "$(($(date +%s) + 900))"
+    exit 0
+    ;;
+
   list)
     filter='#{==:#{@spawned_by},'"$self"'}'
     [ "${1:-}" = --all ] && filter=1
