@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# notify-done PANE SECONDS STATUS: a desktop notification that a long
+# command in PANE ended, unless you are looking at that pane.
+#
+# Run by ~/.tmux.conf's pane-command-finished hook (OSC 133, tmux 3.8;
+# the shell's marks come from ~/.config/zsh/tmux-command-status.zsh).
+# Long is @notify-after seconds (default 30).  It goes through Emacs's
+# zetta-notify, as claude-notify.sh does, and osascript failing that.
+set -u
+pane=${1:?pane} secs=${2:-0} status=${3:-0}
+[[ $secs =~ ^[0-9]+$ ]] || exit 0
+min=$(tmux show -gqv @notify-after)
+(( secs >= ${min:-30} )) || exit 0
+# Looked at: the active pane of a window some client shows.
+[ "$(tmux display -p -t "$pane" '#{&&:#{pane_active},#{window_active_clients}}')" = 1 ] && exit 0
+# Agents tell you themselves (claude-notify.sh).
+[ -n "$(tmux show -pqv -t "$pane" @agent_state)" ] && exit 0
+
+cmd=$(tmux show -pqv -t "$pane" @cmd)
+where=$(tmux display -p -t "$pane" '#{session_name}:#{window_index} #{window_name}')
+if (( secs >= 60 )); then took="$((secs / 60))m $((secs % 60))s"; else took="${secs}s"; fi
+if [ "$status" = 0 ]; then title="Done in $took"; else title="Failed ($status) after $took"; fi
+message="${cmd:-a command} · $where"
+
+esc() { printf '%s' "${1-}" | jq -Rs .; }
+emacsclient --eval "(zetta-notify $(esc "$message") $(esc "$title"))" >/dev/null 2>&1 ||
+  osascript -e "display notification $(esc "$message") with title $(esc "$title")" >/dev/null 2>&1
+exit 0

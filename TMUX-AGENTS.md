@@ -162,11 +162,11 @@ worded in a way `dialog_open` does not know goes unseen.
 | `files/.claude/skills/agent-supervisor/` | the skill, instructions only |
 | `files/.claude/claude-tmux-guard.sh` | the hook behind the guard |
 | `files/.claude/claude-agent-link.sh` | the hook that links an agent to the session it sent a message to |
-| `files/.claude/claude-agent-state.sh` | publishes state and tasks |
+| `files/.claude/claude-agent-state.sh` | publishes state and tasks; watches for an interrupt, which runs no hook |
 | `files/.claude/statusline-command.sh` | publishes model, effort, cost, context |
 | `install_claude_hooks.sh` | wires the hooks into `~/.claude/settings.json`; safe to run again |
 | `files/.tmux/scripts/agent-next`, `agent-rows` | `PREFIX a`, and the agent rows |
-| `tests/test_tmux_guard.py`, `tests/test_agent_link.py` | `python3 -m unittest tests/test_tmux_guard.py tests/test_agent_link.py` |
+| `tests/test_tmux_guard.py`, `tests/test_agent_link.py`, `tests/test_agent_state.py` | `python3 -m unittest tests/test_tmux_guard.py tests/test_agent_link.py tests/test_agent_state.py` |
 
 On a new machine `main.py` links the files and `install_claude_hooks.sh`
 wires the hooks. The Emacs side, the sidebar and the live diff beside an
@@ -175,3 +175,24 @@ agent, is in [`.zetta.d`](https://github.com/chiply/.zetta.d):
 
 Agents on another machine are not supported; what that would take is in
 tmuxel's `DESIGN.org`, "Remote tmux".
+
+## If tmux goes down
+
+`tmux-recover` brings back the sessions, windows and panes, and every agent
+in its own pane with its conversation (`claude --resume ID` and the flags it
+was started with), from a plain shell:
+
+    tmux-recover --dry-run    what would come back
+    tmux-recover              that, after asking
+    tmux-recover list         the saves; --from N restores an older one
+
+It saves every minute (a loop in `.tmux.conf`) and when an agent starts or
+ends (`claude-agent-state.sh`), per tmux server, so a fresh server never
+overwrites the one that died. Agents you quit stay closed; those that died
+with tmux come back. Nothing is sent to them, and only when you run it.
+Sessions with a tmuxinator project and no agents (`emacs`, `fun`) are
+started through tmuxinator. Background commands, subagents and a turn under
+way do not come back.
+
+Tests: `tests/test_tmux_recover.py`, on tmux servers of their own (`-L`).
+

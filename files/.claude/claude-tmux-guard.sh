@@ -7,7 +7,10 @@
 # PreToolUse hook on Bash refuses the ways round it:
 #
 #   tmux send-keys / paste-buffer / pipe-pane -I, except on a server of
-#     the command's own (-L, -S) and copy-mode commands (send-keys -X)
+#     the command's own (-L NAME, -S PATH; never `-L default', the default
+#     socket's path or a computed one) and copy-mode commands (send -X);
+#     also inside the tmux commands that run others (run-shell, if,
+#     set-hook, bind, new-window, display-popup, ...)
 #   setting @agent_control, @agent_bypass or @spawned_by, which hold
 #     your consent and whose pane is whose
 #
@@ -32,13 +35,46 @@ command = re.sub(r"(?ms)^(?P<head>[^\n]*?<<-?\s*(['\"]?)(?P<tag>\w+)\2[^\n]*)\n.
 command = command.replace("\\\n", " ")
 
 why = None
+uid = os.getuid()
+DEFAULTS = {os.path.realpath(os.path.join(d, "tmux-%d" % uid, "default"))
+            for d in (os.environ.get("TMUX_TMPDIR") or "/tmp", "/tmp", "/private/tmp")}
+if os.environ.get("TMUX"):
+    DEFAULTS.add(os.path.realpath(os.environ["TMUX"].split(",")[0]))
+# tmux commands whose arguments are commands of their own
+RUNS = re.compile(r"(run-shell|run|if-shell|if|confirm-before|confirm|command-prompt|set-hook|"
+                  r"source-file|source|bind-key|bind|new-window|neww|split-window|splitw|new-pane|"
+                  r"display-popup|popup|display-menu|menu|respawn-pane|respawnp|respawn-window|"
+                  r"respawnw|new-session|new)$")
+
+def own_server(args):
+    """The tmux call names a server of its own: not the real one."""
+    m = re.match(r"(?:-[2CDluvN]+\s+|-[fT]\s*\S+\s+)*-([LS])\s*('[^']*'|\"[^\"]*\"|\S+)", args)
+    if not m:
+        return False
+    value = m.group(2).strip("'\"")
+    if m.group(1) == "L":
+        return value != "default"
+    if re.search(r"\$\(|`|\$\{?TMUX|socket_path", value):
+        return False
+    return os.path.realpath(os.path.expanduser(value)) not in DEFAULTS
+
+def types_inside(part):
+    """Commands run by a tmux command that type into a pane."""
+    if re.search(r"\b(paste-buffer|pasteb)\b|\bpipe-pane\s+(-\S+\s+)*-\w*I", part):
+        return True
+    for m in re.finditer(r"\b(send-keys|send)\b((?:\s+-[A-Za-z]+)*)", part):
+        if "X" not in m.group(2):
+            return True
+    return False
 # tmux where a command can start, with its arguments up to the next one;
 # `\;' separates commands within one tmux call.
 start = r"(?:^|[;&|({`\n!]|\$\(|\b(?:do|then|else|exec|command|env|time|xargs|sudo)\s)\s*(?:\w+=\S*\s+)*"
 for m in re.finditer(start + r"(?:\S*/)?tmux\s+((?:\\;|\\.|'[^']*'|\"(?:\\.|[^\"])*\"|[^;&|\n])*)", command):
     args = m.group(1)
-    if re.match(r"(?:-[2CDluvN]+\s+|-[fT]\s*\S+\s+)*-[LS]", args):
+    if own_server(args):
         continue
+    # The server options before the first command, with their values.
+    args = re.sub(r"^(?:-[2CDluvN]+\s+|-[fLST]\s*('[^']*'|\"(?:\\.|[^\"])*\"|\S+)\s+)*", "", args)
     for part in re.split(r"\s\\;\s*|\s';'\s*|\s\";\"\s*", args):
         words = part.split()
         while words and words[0].startswith("-"):
@@ -52,6 +88,8 @@ for m in re.finditer(start + r"(?:\S*/)?tmux\s+((?:\\;|\\.|'[^']*'|\"(?:\\.|[^\"
             why = "pasting into a pane"
         elif verb in ("pipe-pane", "pipep") and any(re.fullmatch(r"-[A-Za-z]*I[A-Za-z]*", w) for w in rest):
             why = "typing into a pane"
+        elif RUNS.match(verb) and types_inside(" ".join(rest)):
+            why = "typing into a pane through a command tmux runs"
         elif re.match(r"set(-option|-window-option|w)?$", verb) and re.search(r"@(agent_control|agent_bypass|spawned_by|spawned_kind)\b", part):
             why = "changing whose pane it is, or what the user has allowed,"
 if why:

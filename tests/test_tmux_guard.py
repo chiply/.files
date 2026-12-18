@@ -30,6 +30,10 @@ ALLOWED = [
     "cat > notes.md <<'EOF'\ntmux send-keys -t %1 y\nEOF",
     "git commit -m 'docs: tmux send-keys'",
     "tmux set -p @mine 1",
+    "tmux -L rr-12-x run-shell 'tmux -L rr-12-x send-keys -t x y'",
+    "tmux run-shell 'echo hi'",
+    "tmux bind -n F5 send-keys -X cancel",
+    "tmux -S /tmp/scratch-sock send-keys y",
     "~/.claude/skills/tmux-panes/tmux-pane send worker hi",
     "ls",
 ]
@@ -50,6 +54,20 @@ DENIED = [
     "bash <<'EOF'\ntmux send-keys -t %3 y\nEOF",
     "tmux send-keys \\\n  -t %3 y",
     "x=$(tmux send-keys -t %3 y)",
+    # the default socket, by name or by path
+    "tmux -L default send-keys -t %3 y",
+    "tmux -S /tmp/tmux-%d/default send-keys -t %%3 y" % os.getuid(),
+    "tmux -S \"$(tmux display -p '#{socket_path}')\" send-keys -t %3 y",
+    "tmux -S ${TMUX%%,*} send-keys -t %3 y",
+    # commands tmux runs itself
+    "tmux run-shell 'tmux send-keys -t %3 y'",
+    "tmux run -b \"send-keys -t %3 y\"",
+    "tmux if -F 1 'send-keys -t %3 y'",
+    "tmux set-hook -g pane-focus-in 'send-keys -t %3 y'",
+    "tmux bind -n F5 send-keys -t %3 y",
+    "tmux new-window 'tmux send-keys -t %3 y'",
+    "tmux display-popup -E 'tmux paste-buffer -t %3'",
+    "tmux confirm-before 'pipe-pane -I -t %3 \"echo y\"'",
 ]
 
 
@@ -162,6 +180,17 @@ done
             with self.subTest(args):
                 self.assertNotEqual(self.pane(*args).returncode, 0)
         self.assertNotIn("carry on", self.screen(w))
+        self.assertEqual(self.pane("keys", "w", "Escape").returncode, 0)
+
+    def test_in_copy_mode(self):
+        w = self.spawn()
+        self.tmux("copy-mode", "-t", w)
+        for args in (("send", "w", "hello"), ("keys", "w", "Enter"), ("effort", "w", "high")):
+            with self.subTest(args):
+                out = self.pane(*args)
+                self.assertEqual(out.returncode, 4, out.stderr)
+                self.assertIn("copy-mode", out.stderr)
+        self.tmux("send-keys", "-t", w, "-X", "cancel")
         self.assertEqual(self.pane("keys", "w", "Escape").returncode, 0)
 
     def test_blocked(self):

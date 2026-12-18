@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+# Upgrade tmux with Homebrew without losing what runs in it.
+#
+# A new tmux cannot talk to a server of the old one, so the server has to
+# go, and with it every program in it: the agents, and the Emacs daemon
+# that runs in the `emacs' session.  This does it in order:
+#
+#   1. saves everything (tmux-recover save)
+#   2. stops if Emacs has unsaved files; else it saves its desktop and quits
+#   3. stops the tmux server
+#   4. brew upgrade tmux, keeping the old version's files
+#   5. tmux-recover: shows what comes back, asks, restores it
+#
+# Run it from a terminal outside tmux (a Ghostty window opens a plain
+# shell), since step 3 closes every one inside.  If the upgrade fails, the
+# old tmux comes back as it was.
+
+set -euo pipefail
+
+say() { printf '\n== %s\n' "$*"; }
+die() { printf 'tmux-upgrade: %s\n' "$*" >&2; exit 1; }
+
+[ -z "${TMUX:-}" ] || die "run this outside tmux: step 3 closes every terminal inside it"
+command -v tmux-recover >/dev/null || die "tmux-recover not found"
+old=$(tmux -V)
+
+say "What is new"
+brew outdated --verbose tmux || true
+if ! brew outdated --quiet | grep -qx tmux; then
+  echo "tmux is up to date ($old)."
+  exit 0
+fi
+
+if tmux has-session 2>/dev/null; then
+  say "Saving tmux"
+  tmux-recover save
+  tmux-recover list | head -3
+
+  if emacsclient -s src -e t >/dev/null 2>&1; then
+    say "Closing Emacs"
+    unsaved=$(emacsclient -s src -e '(mapconcat (function buffer-file-name)
+      (seq-filter (lambda (b) (and (buffer-file-name b) (buffer-modified-p b))) (buffer-list)) "\n")' | tr -d '"')
+    [ -z "$unsaved" ] || die "Emacs has unsaved files; save them and run this again:
+$(printf '%b' "$unsaved")"
+    emacsclient -s src -e '(progn (when (bound-and-true-p desktop-save-mode)
+                                    (desktop-save desktop-dirname t))
+                                  (kill-emacs))' >/dev/null 2>&1 || true
+    sleep 2
+  fi
+
+  say "Stopping tmux $old"
+  tmux kill-server
+  sleep 1
+fi
+
+say "Upgrading"
+if ! HOMEBREW_NO_INSTALL_CLEANUP=1 brew upgrade tmux; then
+  echo "The upgrade failed; bringing back what ran under $old."
+fi
+echo "Now: $(tmux -V)  (the old one stays in $(brew --cellar)/tmux)"
+
+say "Restoring"
+tmux-recover
+echo
+echo "Attach with: tmux attach"

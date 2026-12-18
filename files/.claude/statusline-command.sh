@@ -152,11 +152,22 @@ if [ -n "${TMUX_PANE:-}" ] && command -v tmux >/dev/null 2>&1; then
   is_num "$ctx_left" && ctx_used=$((100 - ctx_left))
   effort_word="$effort"
   [ "$fast_mode" = true ] && effort_word="${effort:+$effort }fast"
-  (tmux set -p -t "$TMUX_PANE" @agent_model "$model" \; \
-        set -p -t "$TMUX_PANE" @agent_effort "$effort_word" \; \
-        set -p -t "$TMUX_PANE" @agent_cost "$cost_usd" \; \
-        set -p -t "$TMUX_PANE" @agent_ctx "$ctx_used" \; \
-        set -p -t "$TMUX_PANE" @agent_session "$session" >/dev/null 2>&1 &)
+  # Only when something changed: each set repaints every client, same
+  # value or not, and the status line runs on every refresh.  The mark is
+  # per server and pane; claude-agent-state.sh removes it at SessionEnd,
+  # which clears the options.
+  pub="$model|$effort_word|$cost_usd|$ctx_used|$session"
+  sock=${TMUX%%,*}
+  mark="${TMPDIR:-/tmp}/claude-sl-${sock//[^[:alnum:]]/_}-${TMUX_PANE#%}"
+  old=""; [ -r "$mark" ] && IFS= read -r old <"$mark"
+  if [ "$old" != "$pub" ]; then
+    printf '%s\n' "$pub" >"$mark" 2>/dev/null
+    (tmux set -p -t "$TMUX_PANE" @agent_model "$model" \; \
+          set -p -t "$TMUX_PANE" @agent_effort "$effort_word" \; \
+          set -p -t "$TMUX_PANE" @agent_cost "$cost_usd" \; \
+          set -p -t "$TMUX_PANE" @agent_ctx "$ctx_used" \; \
+          set -p -t "$TMUX_PANE" @agent_session "$session" >/dev/null 2>&1 &)
+  fi
 fi
 
 # ---- assemble --------------------------------------------------------------

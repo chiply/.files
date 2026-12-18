@@ -401,11 +401,13 @@ bindkey "^Xe" _expand_alias
 # Ctrl-Backspace → backward-kill-word
 bindkey '^H' backward-kill-word
 
-# C-s → sesh picker (in tmux, handled by tmux directly; this is fallback outside tmux)
+# C-s → sesh picker: tmux sessions, sesh configs and zoxide folders.  In
+# tmux the session trees are PREFIX s / w; this works in any shell.
+# tmuxel's own sessions (_tmuxel_*) are Emacs's views, not places to go.
 _sesh_picker() {
   zle -I
   local session
-  session=$(sesh list -t -c -z 2>/dev/null | fzf --height 40% --reverse --border-label ' sesh ' --border --prompt '⚡  ')
+  session=$(sesh list -t -c -z 2>/dev/null | grep -v '^_tmuxel_' | fzf --height 40% --reverse --border-label ' sesh ' --border --prompt '⚡  ')
   zle -R
   if [[ -n "$session" ]]; then
     BUFFER="sesh connect \"$session\""

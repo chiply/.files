@@ -36,8 +36,6 @@ sudo -v
 while true; do sudo -n true; sleep 60; kill -0 "$$" || exit; done 2>/dev/null &
 
 mkdir -p ~/.tmux/themes
-mkdir -p ~/.config/tmux-powerline/themes
-mkdir -p ~/.config/tmux-powerline/segments
 mkdir -p ~/.config/gitmux
 mkdir -p "$HOME/Library/Application Support/com.mitchellh.ghostty"
 
