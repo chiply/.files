@@ -102,11 +102,11 @@ def tmux_bin():
     return shutil.which("tmux") or "/opt/homebrew/bin/tmux"
 
 
-def tmux(*args, socket=None):
+def tmux(*args, socket=None, timeout=10):
     cmd = [tmux_bin()] + (["-L", socket] if socket else SOCKET) + list(args)
     try:
         p = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                           universal_newlines=True, timeout=10)
+                           universal_newlines=True, timeout=timeout)
     except (OSError, subprocess.SubprocessError):
         return 1, ""
     return p.returncode, p.stdout
@@ -692,8 +692,9 @@ def cmd_open(client, pick_first=False):
     out = os.path.join(private_dir(), "picked-%d" % os.getpid())
     view = " ".join(shlex.quote(a) for a in me() + ["view", out]
                     + (["--pick"] if pick_first else []))
+    # No time limit: display-popup returns only once the popup is closed.
     tmux("display-popup", "-c", client, "-E", "-w", "94%", "-h", "90%",
-         "-T", " keys ", view)
+         "-T", " keys ", view, timeout=None)
     try:
         with open(out) as f:
             chosen = json.load(f)
