@@ -73,7 +73,11 @@ set -g pane-border-status top
 # the title is mid and the command subtle, both readable (the command
 # was colour0, a 1.5 wash: decoration, not text).  Every colour change
 # resets to default first, so no attribute leaks into the next field.
-set -g pane-border-format " #{?pane_active,#[fg=colour7]\ue0ba#[reverse#,bold] #{pane_index} #[noreverse#,nobold]\ue0bc,#[fg=colour8] #{pane_index} }#[default,fg=colour15] #{pane_title} #[default,fg=colour8]#{pane_current_command} #{?window_zoomed_flag,#[default#,fg=colour7#,bold#,range=control|8] ZOOM #[norange],}#[default]#{E:@dead}#{E:@agent-border}"
+set -g pane-border-format " #{?pane_active,#[fg=colour7]\ue0ba#[reverse#,bold] #{pane_index} #[noreverse#,nobold]\ue0bc,#[fg=colour8] #{pane_index} }#[default,fg=colour15] #{pane_title} #[default,fg=colour8]#{pane_current_command} #{?window_zoomed_flag,#[default#,fg=colour7#,bold#,range=control|8] ZOOM #[norange],}#[default]#{E:@dead}#{E:@cmd-border}#{E:@agent-border}"
+
+# A shell whose last command failed says so, bold ink, until the next one
+# ends (OSC 133 marks, tmux 3.8; empty without them).  Not on agents.
+set -g @cmd-border "#{?#{||:#{@agent_state},#{pane_command_running}},,#{?#{&&:#{!=:#{pane_command_status},},#{!=:#{pane_command_status},0}},#[fg=colour7#,bold] exit #{pane_command_status} #[default],}}"
 
 # A pane whose program ended stays (remain-on-exit) and says how;
 # PREFIX R starts it again.

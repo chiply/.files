@@ -183,6 +183,5 @@ palette in both hosts — fitted in one, raw in the other.
 files/.tmux.conf                    # Main config
 files/.tmux/themes/                 # Theme files
 files/.tmux/scripts/keys            # The key sheet (prefix + ?)
-files/.config/tmux-powerline/       # Powerline segment config
 files/.config/gitmux/gitmux.cfg     # Git segment styling
 ```
