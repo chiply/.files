@@ -8,6 +8,7 @@ TMUX_TMPDIR, never the default socket.  The script's own throwaway server
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import tempfile
@@ -124,6 +125,35 @@ class Keys(unittest.TestCase):
                 if re.match(r"\s*bind(-key)?\s", line) and " -N " not in line:
                     bare.append("%d: %s" % (i, line.strip()))
         self.assertEqual(bare, [], "give these a note, -N \"Section: what it does\"")
+
+
+    def test_no_key_is_bound_twice(self):
+        """A second bind of a key silently wins: L once lost its resize so."""
+        seen, twice = {}, []
+        with open(CONF) as f:
+            for i, line in enumerate(f, 1):
+                # Top level only: a bind inside an `if' may be an alternative.
+                if not re.match(r"bind(-key)?\s", line):
+                    continue
+                try:
+                    words = shlex.split(line, comments=True)[1:]
+                except ValueError:
+                    continue
+                table = "prefix"
+                while words and words[0].startswith("-") and len(words[0]) > 1:
+                    flag = words.pop(0)
+                    if flag in ("-N", "-T"):
+                        value = words.pop(0)
+                        if flag == "-T":
+                            table = value
+                    elif "n" in flag[1:]:
+                        table = "root"
+                if words:
+                    key = (table, words[0])
+                    if key in seen:
+                        twice.append("%s %s: lines %d and %d" % (table, words[0], seen[key], i))
+                    seen[key] = i
+        self.assertEqual(twice, [])
 
 
 if __name__ == "__main__":
