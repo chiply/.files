@@ -28,10 +28,36 @@
 # ink ladder here, it is not a stoplight.
 # ============================================================================
 
-# tmux 3.8 colours what a theme leaves unstyled from light and dark
-# themes of its own; `terminal' keeps it on the slots, like everything
-# here.  -q: 3.6 has no such option.
-set -gq theme terminal
+# tmux 3.8 colours what a theme leaves unstyled (the trees of PREFIX s
+# and w, customize mode, PREFIX q, menus) from ten colour names, in a
+# light and a dark set.  Both sets map onto the ladder, so whichever the
+# terminal reports looks the same: "red" (active, danger) is ink, the
+# other hues mid, the greys wash and subtle.  `theme terminal' sent them
+# to the chromatic slots, red, green and blue.  -q: 3.6 has none of these.
+set -sq theme detect
+set -sq light-theme-black colour0
+set -sq dark-theme-black colour0
+set -sq light-theme-white colour7
+set -sq dark-theme-white colour7
+set -sq light-theme-dark-grey colour0
+set -sq dark-theme-dark-grey colour0
+set -sq light-theme-light-grey colour8
+set -sq dark-theme-light-grey colour8
+set -sq light-theme-red colour7
+set -sq dark-theme-red colour7
+set -sq light-theme-magenta colour7
+set -sq dark-theme-magenta colour7
+set -sq light-theme-yellow colour15
+set -sq dark-theme-yellow colour15
+set -sq light-theme-green colour15
+set -sq dark-theme-green colour15
+set -sq light-theme-blue colour15
+set -sq dark-theme-blue colour15
+set -sq light-theme-cyan colour0
+set -sq dark-theme-cyan colour0
+# Where a window is smaller than the client (Ghostty and an Emacs buffer
+# on one window), the outside is dotted subtle, not in ink (3.8).
+set -gq fill-character '#{?is_inside, ,#[fg=colour8]#[acs]~}'
 
 # -- Window styles -----------------------------------------------------------
 
@@ -47,7 +73,7 @@ set -g pane-border-status top
 # the title is mid and the command subtle, both readable (the command
 # was colour0, a 1.5 wash: decoration, not text).  Every colour change
 # resets to default first, so no attribute leaks into the next field.
-set -g pane-border-format " #{?pane_active,#[fg=colour7]\ue0ba#[reverse#,bold] #{pane_index} #[noreverse#,nobold]\ue0bc,#[fg=colour8] #{pane_index} }#[default,fg=colour15] #{pane_title} #[default,fg=colour8]#{pane_current_command} #{?window_zoomed_flag,#[default#,fg=colour7#,bold] ZOOM ,}#[default]#{E:@dead}#{E:@agent-border}"
+set -g pane-border-format " #{?pane_active,#[fg=colour7]\ue0ba#[reverse#,bold] #{pane_index} #[noreverse#,nobold]\ue0bc,#[fg=colour8] #{pane_index} }#[default,fg=colour15] #{pane_title} #[default,fg=colour8]#{pane_current_command} #{?window_zoomed_flag,#[default#,fg=colour7#,bold#,range=control|8] ZOOM #[norange],}#[default]#{E:@dead}#{E:@agent-border}"
 
 # A pane whose program ended stays (remain-on-exit) and says how;
 # PREFIX R starts it again.
@@ -64,7 +90,10 @@ set -g remain-on-exit-format "#[fg=colour8] exited #{?pane_dead_signal,on signal
 # (done and already looked at) subtle.  Commas inside a conditional
 # branch are escaped as #, .
 
-set -g @agent-border "#{?#{==:#{@agent_state},blocked},#[fg=colour7#,reverse#,bold] BLOCKED #[default],#{?#{==:#{@agent_state},done},#[fg=colour7#,bold] done #[default],#{?#{==:#{@agent_state},working},#[fg=colour15] working #[default],#{?#{==:#{@agent_state},idle},#[fg=colour8] idle #[default],}}}}"
+# A working agent that has printed nothing for a minute says so: hung, or
+# in a long tool (3.8: pane_last_output_time).  It ticks with the bar.
+set -g @agent-quiet "#{?#{&&:#{==:#{@agent_state},working},#{e|>=:#{t/d:pane_last_output_time},60}},#[fg=colour7] quiet #{e|/|:#{t/d:pane_last_output_time},60}m #[default],}"
+set -g @agent-border "#{?#{==:#{@agent_state},blocked},#[fg=colour7#,reverse#,bold] BLOCKED #[default],#{?#{==:#{@agent_state},done},#[fg=colour7#,bold] done #[default],#{?#{==:#{@agent_state},working},#[fg=colour15] working #[default]#{E:@agent-quiet},#{?#{==:#{@agent_state},idle},#[fg=colour8] idle #[default],}}}}"
 
 # The agents rows (status-format[2..4]) are laid out by
 # ~/.tmux/scripts/agent-rows, run from ~/.tmux.conf's hooks: a format
@@ -72,11 +101,11 @@ set -g @agent-border "#{?#{==:#{@agent_state},blocked},#[fg=colour7#,reverse#,bo
 # pane it opened (tmux-pane --name), else the pane title (Claude Code
 # sets its task there), else the window name.
 
-set -g @agent-label '#{?#{@spawned_name},#{@spawned_name},#{?#{m:#{host_short}*,#{pane_title}},#{window_name},#{=/28/…:pane_title}}}'
+set -g @agent-label '#{?#{@spawned_name},#{@spawned_name},#{?#{m:#{host_short}*,#{pane_title}},#{window_name},#{=/28/…:#{E:@win-task}}}}'
 
 # Looking at a finished agent's pane marks it seen (tmuxel does the same
 # when its Emacs buffer is selected).
-set-hook -g pane-focus-in[70] 'if -F "#{==:#{@agent_state},done}" "set -p @agent_state idle ; run-shell -b ~/.tmux/scripts/agent-rows"'
+set-hook -g pane-focus-in[70] 'if -F "#{==:#{@agent_state},done}" "set -p @agent_state idle ; set -pF @agent_state_at \"#{T:@now}\" ; run-shell -b ~/.tmux/scripts/agent-rows"'
 
 # -- Status bar ------------------------------------------------------------
 #
@@ -150,8 +179,6 @@ set -g @seg-vpn "#{E:@l15} \U000F183E #{@sb-vpn} #{E:@r15}"
 
 # Git has no ribbon: it carries the most text, in three rungs of its own
 # that need the whole contrast of the page.
-# Git has no ribbon: it carries the most text, in three rungs of its own
-# that need the whole contrast of the page.
 set -g status-format[0] "\
 #[align=left]#{E:@seg-dir}#[range=user|git]#{?#{@sb-git}, #{@sb-git},}#[norange default] #{E:@seg-agents}\
 #[align=right]#{?#{&&:#{@sb-np},#{e|>=:#{client_width},170}},#{E:@seg-np},}\
@@ -190,7 +217,9 @@ set -g window-status-current-format "\
 # The session heads the strip.  SYNC (typing into every pane), PREFIX and
 # COPY show at the far end, only while they are on, where they do not push the tabs along.
 set -g @seg-session "#[range=user|sessions]#[fg=colour7,bg=default,reverse,bold] \uf489 #{?session_grouped,#{session_group},#S} #[nobold,noreverse,fg=colour7,bg=colour0]\ue0bc#[norange]"
-set -g @seg-mode "#{?pane_synchronized,#[fg=colour7#,bg=colour0]\ue0ba#[fg=colour0#,bg=colour7#,bold] SYNC #[nobold#,fg=colour7#,bg=colour0]\ue0bc,}#{?client_prefix,#[fg=colour7#,bg=colour0]\ue0ba#[fg=colour0#,bg=colour7#,bold] PREFIX ,#{?pane_in_mode,#[fg=colour15#,bg=colour0]\ue0ba#[fg=colour0#,bg=colour15#,bold] COPY ,}}#[nobold]"
+# Only copy and view mode get a sign: 3.8 makes the trees and PREFIX q
+# modes too, and those show themselves.
+set -g @seg-mode "#{?pane_synchronized,#[fg=colour7#,bg=colour0]\ue0ba#[fg=colour0#,bg=colour7#,bold] SYNC #[nobold#,fg=colour7#,bg=colour0]\ue0bc,}#{?client_prefix,#[fg=colour7#,bg=colour0]\ue0ba#[fg=colour0#,bg=colour7#,bold] PREFIX ,#{?#{m/r:^(copy|view)-mode$,#{pane_mode}},#[fg=colour15#,bg=colour0]\ue0ba#[fg=colour0#,bg=colour15#,bold] #{?#{==:#{pane_mode},view-mode},VIEW,COPY} ,}}#[nobold]"
 
 set -g status-format[1] "\
 #[fill=colour0,bg=colour0,align=left]#{E:@seg-session}\
@@ -226,8 +255,12 @@ set -g menu-border-lines rounded
 
 # -- PREFIX q pane numbers ---------------------------------------------------
 
-set -g display-panes-colour colour8
+# The big numbers are mid, the active one ink; colour8 is never a ground.
+# 3.8 draws PREFIX q as a mode and takes a format: an agent's pane says
+# its state and task.
+set -g display-panes-colour colour15
 set -g display-panes-active-colour colour7
+set -gq display-panes-format '#[align=centre]#{?@agent_state,#{@agent_state} · #{E:@agent-label},#{pane_current_command}}'
 
 # -- Mode (copy mode highlight) ---------------------------------------------
 #
