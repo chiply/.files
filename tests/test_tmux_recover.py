@@ -191,6 +191,45 @@ class Recover(unittest.TestCase):
         self.recover("--yes")
         self.assertEqual(set(self.where()), set(ids[1:]))
 
+    def test_pending_is_per_socket_and_once(self):
+        self.build()
+        self.recover("save")
+        self.assertNotEqual(self.recover("pending").returncode, 0)   # it is running
+        self.crash()
+        out = self.recover("pending")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertIn("3 agents", out.stdout)
+        self.assertIn("Run tmux-recover", out.stdout)
+        # A server on another socket is offered none of it
+        mine, self.sock = self.sock, self.sock + "-other"
+        try:
+            self.assertNotEqual(self.recover("pending").returncode, 0)
+            self.assertNotEqual(self.recover("--dry-run").returncode, 0)
+        finally:
+            self.sock = mine
+        # As a message: once per server
+        self.tmux("new-session", "-d", "-s", "x")
+        self.assertEqual(self.recover("pending", "--message").returncode, 0)
+        self.assertEqual(self.tmux("show", "-gv", "@recover-noticed"), "on")
+        self.assertEqual(self.recover("pending", "--message").returncode, 0)
+
+    def test_text_of_closed_panes_is_pruned(self):
+        self.tmux("new-session", "-d", "-s", "0", "-x", "80", "-y", "20")
+        self.tmux("split-window", "-d", "-t", "0")
+        self.recover("save")
+        folder = glob.glob(self.path(".local/state/tmux-recover/servers/*/text"))[0]
+        first = set(os.listdir(folder))
+        self.assertEqual(len(first), 2)
+        gone = self.tmux("list-panes", "-t", "0", "-F", "#{pane_id}").split()[-1]
+        self.tmux("kill-pane", "-t", gone)
+        self.tmux("split-window", "-d", "-t", "0")      # a new shape: a new save
+        for _ in range(11):                             # past KEEP_SAVES of them
+            self.tmux("split-window", "-d", "-t", "0")
+            self.recover("save")
+            self.tmux("kill-pane", "-t", self.tmux("list-panes", "-t", "0", "-F", "#{pane_id}").split()[-1])
+        self.recover("save")
+        self.assertNotIn(gone, os.listdir(folder))
+
     def test_new_server_does_not_hide_the_old(self):
         ids = self.build()
         self.recover("save")

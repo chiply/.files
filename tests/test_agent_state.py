@@ -21,7 +21,8 @@ class State(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp(prefix="as", dir="/tmp")
         self.sock = os.path.join(self.dir, "s")
-        self.file = os.path.join(self.dir, ".claude", "sessions", "1.json")
+        # Named for a live process, as Claude Code's own files are: this one.
+        self.file = os.path.join(self.dir, ".claude", "sessions", "%d.json" % os.getpid())
         os.makedirs(os.path.dirname(self.file))
         self.tmux("-f", "/dev/null", "new-session", "-d", "cat")
         self.me = self.tmux("list-panes", "-F", "#{pane_id}")
@@ -39,7 +40,12 @@ class State(unittest.TestCase):
 
     def claude(self, status):
         with open(self.file, "w") as f:
-            json.dump({"pid": 1, "sessionId": "abc", "status": status}, f, separators=(",", ":"))
+            json.dump({"pid": os.getpid(), "sessionId": "abc", "status": status}, f, separators=(",", ":"))
+
+    def dead_pid(self):
+        p = subprocess.Popen(["true"])
+        p.wait()
+        return p.pid
 
     def hook(self, event, **more):
         env = dict(os.environ, HOME=self.dir, XDG_STATE_HOME=self.dir, TMUX=f"{self.sock},0,0", TMUX_PANE=self.me)
@@ -64,6 +70,23 @@ class State(unittest.TestCase):
         self.claude("waiting")
         self.hook("Notification", notification_type="permission_prompt")
         self.assertEqual(self.after(3), "blocked")
+        self.claude("idle")
+        self.assertEqual(self.after(4), "idle")
+
+    def test_died(self):
+        """An agent killed without SessionEnd: no hook comes, the watcher sees it."""
+        dead = self.dead_pid()
+        os.rename(self.file, os.path.join(os.path.dirname(self.file), "%d.json" % dead))
+        self.hook("UserPromptSubmit", prompt="go")
+        self.assertEqual(self.after(4), "idle")
+
+    def test_stale_file_after_resume(self):
+        """The dead process's file for the same session sorts first; the live one counts."""
+        stale = os.path.join(os.path.dirname(self.file), "0%d.json" % self.dead_pid())
+        with open(stale, "w") as f:
+            json.dump({"pid": 1, "sessionId": "abc", "status": "busy"}, f, separators=(",", ":"))
+        self.hook("UserPromptSubmit", prompt="go")
+        self.assertEqual(self.after(3), "working")
         self.claude("idle")
         self.assertEqual(self.after(4), "idle")
 

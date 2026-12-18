@@ -7,6 +7,8 @@
 #
 # Agents are panes with @agent_state set (~/.claude/claude-agent-state.sh).
 # The pane you are on is skipped, so repeating walks through them all.
+# tmuxel's grouped sessions repeat every pane; their copies are skipped
+# before the current pane is looked for, or it would be found in them.
 
 set -uo pipefail
 client=${1:-}
@@ -16,8 +18,8 @@ current=$(tmux display -p ${client:+-c "$client"} '#{pane_id}' 2>/dev/null)
 # the next done one: repeating walks through every one of them.
 target=$(tmux list-panes -a -F '#{session_name}	#{pane_id}	#{@agent_state}	#{session_id}:#{window_id}' |
   awk -F'\t' -v cur="$current" '
-    $2 == cur { pos = NR; next }
     $1 ~ /^_tmuxel_/ { next }
+    $2 == cur { pos = NR; next }
     $3 == "blocked" || $3 == "done" { st[NR] = $3; tgt[NR] = $2 "\t" $4; n = NR }
     function pick(s,   i) {
       for (i = pos + 1; i <= n; i++) if (st[i] == s) return tgt[i]
@@ -31,4 +33,9 @@ if [ -z "$target" ]; then
   exit 0
 fi
 pane=${target%%	*} window=${target#*	}
+# A client in a session grouped with the agent's (tmuxel's view of it in
+# Emacs) stays in its own session: the window is in both.
+mine=$(tmux display -p ${client:+-c "$client"} '#{session_id}' 2>/dev/null)
+[ -n "$mine" ] && tmux has-session -t "$mine:${window#*:}" 2>/dev/null &&
+  window="$mine:${window#*:}"
 tmux switch-client ${client:+-c "$client"} -t "$window" \; select-pane -t "$pane"

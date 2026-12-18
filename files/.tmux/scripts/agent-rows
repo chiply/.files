@@ -14,14 +14,15 @@
 # the tmux hooks in ~/.tmux.conf (resize, renames, exits).  Only while
 # @status-bar is on (PREFIX A); the bar is off by default.
 #
-# States are signal colours from the terminal's palette slots, so each
-# theme gives them its own red, green and yellow: blocked is a red pill,
-# done green, working yellow, idle grey.
+# States are rungs of the ladder, with the window tabs' icons: blocked
+# is an ink pill, done bold ink, working mid, idle subtle.
 
 set -uo pipefail
 # Count characters, not bytes, whatever locale tmux runs us in.
 export LC_ALL=${LC_ALL:-en_US.UTF-8}
 command -v tmux >/dev/null 2>&1 || exit 0
+# The tabs' icons (Nerd Font), as UTF-8 bytes
+i_blocked=$(printf '\357\201\252') i_done=$(printf '\357\200\214') i_working=$(printf '\357\204\221')
 tmux list-sessions >/dev/null 2>&1 || exit 0
 
 # The bar's totals, whether or not the rows are on: agents blocked (and
@@ -83,10 +84,10 @@ while IFS=$'\x1f' read -r session state label where; do
   # The chip text becomes part of a format: a # in it must be doubled.
   label=${label//\#/\#\#}
   case "$state" in
-    blocked) chip="#[fg=colour0,bg=colour1,bold] ◆ $label #[default]"; len=$((${#label} + 4)) ;;
-    done)    chip="#[fg=colour2,bold]✓ $label#[default]";               len=$((${#label} + 2)) ;;
-    working) chip="#[fg=colour3]● $label#[default]";                    len=$((${#label} + 2)) ;;
-    *)       chip="#[fg=colour8]○ $label#[default]";                    len=$((${#label} + 2)) ;;
+    blocked) chip="#[fg=colour7,reverse,bold] $i_blocked $label #[default]"; len=$((${#label} + 4)) ;;
+    done)    chip="#[fg=colour7,bold]$i_done $label#[default]";             len=$((${#label} + 2)) ;;
+    working) chip="#[fg=colour15]$i_working $label#[default]";              len=$((${#label} + 2)) ;;
+    *)       chip="#[fg=colour8]$label#[default]";                          len=${#label} ;;
   esac
   chip="$chip #[fg=colour8]$where#[default]"
   len=$((len + 1 + ${#where}))

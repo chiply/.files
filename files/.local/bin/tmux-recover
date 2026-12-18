@@ -6,9 +6,12 @@
     tmux-recover --yes        do not ask
     tmux-recover --from N     an older save (N from `tmux-recover list')
     tmux-recover list         the saves there are
+    tmux-recover pending      say whether a save from a server that died
+                              can come back (--message: as a tmux message,
+                              once per server; the attach hook does that)
     tmux-recover -L NAME ...  the tmux server on socket NAME (tests use
                               this; never the default socket there)
-    tmux-recover save         save now (a loop in ~/.tmux.conf does it every
+    tmux-recover save         save now (a timer in ~/.tmux.conf does it every
                               minute, and the Claude hook when agents start
                               and end)
 
@@ -89,6 +92,13 @@ def rows(fields, *command):
     sep = "|~|"
     out = tmux(*command, "-F", sep.join("#{%s}" % f for f in fields))
     return [dict(zip(fields, line.split(sep))) for line in (out or "").split("\n") if sep in line]
+
+
+def socket_path():
+    """Where the server this talks to listens: the save says which it was."""
+    name = SOCKET[1] if SOCKET else "default"
+    return os.path.realpath(os.path.join(os.environ.get("TMUX_TMPDIR") or "/tmp",
+                                         "tmux-%d" % os.getuid(), name))
 
 
 def server():
@@ -240,6 +250,7 @@ def agents_by_pane(panes):
 
 PANE = ["session_name", "window_id", "pane_id", "pane_index", "pane_active", "pane_pid",
         "pane_current_path", "pane_current_command", "alternate_on", "pane_dead",
+        "pane_last_output_time",
         "@agent_transcript", "@agent_effort", "@spawned_by", *OPTIONS, "pane_title"]
 WINDOW = ["session_name", "window_id", "window_index", "window_active", "window_zoomed_flag",
           "window_width", "window_height", "automatic-rename", "window_layout", "window_name"]
@@ -276,7 +287,8 @@ def snapshot(key, pid):
     here = {a["id"] for a in agents.values()}
 
     windows = rows(WINDOW, "list-windows", "-a")
-    out = {"server": key, "pid": pid, "version": tmux("-V"), "at": int(time.time()), "sessions": []}
+    out = {"server": key, "pid": pid, "version": tmux("-V"), "at": int(time.time()),
+           "socket": socket_path(), "sessions": []}
     for name, group in sessions:
         ws = []
         for w in windows:
@@ -294,6 +306,7 @@ def snapshot(key, pid):
                     if was["id"] not in here and not os.path.exists(os.path.join(STATE, "ended", was["id"])):
                         agent = dict(was, lost=True)
                 ps.append({"id": p["pane_id"], "active": p["pane_active"] == "1",
+                           "output_at": int(p["pane_last_output_time"] or 0),
                            "cwd": p["pane_current_path"], "command": p["pane_current_command"],
                            "text": p["alternate_on"] != "1" and not agent,
                            "title": p["pane_title"], "spawned_by": p["@spawned_by"],
@@ -332,10 +345,15 @@ def save():
         for w in s["windows"]:
             for p in w["panes"]:
                 live.add(p["id"])
+                path = os.path.join(texts, p["id"])
+                # Nothing printed since the last capture (3.8 knows when a
+                # pane last printed; 3.6 does not, and it is captured).
+                if p["text"] and p["output_at"] and os.path.exists(path) \
+                        and os.path.getmtime(path) >= p["output_at"]:
+                    continue
                 if p["text"]:
                     text = tmux("capture-pane", "-epJ", "-S", "-%d" % KEEP_LINES, "-t", p["id"])
                     if text is not None:
-                        path = os.path.join(texts, p["id"])
                         with open(path + ".tmp", "w") as f:
                             f.write(text.rstrip() + "\n")
                         os.replace(path + ".tmp", path)
@@ -348,6 +366,12 @@ def save():
     # Tidy up: old saves, old servers, marks of agents long gone.
     for f in saves_of(key)[:-KEEP_SAVES]:
         os.remove(f)
+    # The text of panes no kept save has.
+    kept = {p["id"] for f in saves_of(key) for x in (read_json(f) or {}).get("sessions", [])
+            for w in x["windows"] for p in w["panes"]}
+    for f in os.listdir(texts):
+        if f not in kept and not f.endswith(".tmp"):
+            os.remove(os.path.join(texts, f))
     dirs = sorted(glob.glob(os.path.join(STATE, "servers", "*")), key=os.path.getmtime)
     for d in [d for d in dirs if d != folder][:-KEEP_SERVERS]:
         shutil.rmtree(d, ignore_errors=True)
@@ -363,14 +387,20 @@ def agents_in(snap):
 
 
 def all_saves():
-    """Every save, newest first: (path, snapshot, running, restored)."""
-    out = []
+    """Every save of a server on this socket, newest first: (path,
+    snapshot, running, restored).  Running is the server on the socket now,
+    by start time and pid, which a reused pid cannot fake."""
+    out, here, now = [], socket_path(), server()[0]
     for path in glob.glob(os.path.join(STATE, "servers", "*", "*.json")):
         snap = read_json(path)
         if not snap or "sessions" not in snap:
             continue
-        comm = subprocess.run(["ps", "-o", "comm=", "-p", str(snap["pid"])], capture_output=True, text=True).stdout
-        out.append((path, snap, "tmux" in comm, os.path.exists(os.path.join(os.path.dirname(path), "restored"))))
+        # Saves from before the socket was kept were all the default one's.
+        was = os.path.realpath(snap.get("socket") or os.path.join("/tmp", "tmux-%d" % os.getuid(), "default"))
+        if was != here:
+            continue
+        out.append((path, snap, snap.get("server") == now,
+                    os.path.exists(os.path.join(os.path.dirname(path), "restored"))))
     return sorted(out, key=lambda s: (s[1]["at"], s[0]), reverse=True)
 
 
@@ -385,16 +415,44 @@ def list_saves():
         print("%3d  %s  %s%s" % (i, time.strftime("%a %d %b %H:%M", time.localtime(snap["at"])), count(snap), note))
 
 
+def candidate(saves):
+    """The save `tmux-recover' would offer, or None."""
+    for s in saves:
+        bare = not agents_in(s[1]) and sum(len(w["panes"]) for x in s[1]["sessions"] for w in x["windows"]) < 2
+        if not s[2] and not s[3] and not bare:
+            return s
+    return None
+
+
+def pending(message):
+    """Say whether something can come back.  With --message, as a tmux
+    message on the server, once per server: it stays until a key."""
+    if message and tmux("show-options", "-gqv", "@recover-noticed") == "on":
+        return 0
+    s = candidate(all_saves())
+    if not s:
+        return 1
+    n = len([a for a in agents_in(s[1]) if a])
+    what = "%d agent%s" % (n, "" if n == 1 else "s") if n else count(s[1])
+    text = "tmux-recover: %s from %s can come back. Run tmux-recover." % (
+        what, time.strftime("%a %H:%M", time.localtime(s[1]["at"])))
+    if message:
+        tmux("set-option", "-g", "@recover-noticed", "on")
+        tmux("display-message", *(["-c", message] if message is not True else []), "-d", "0", text)
+    else:
+        print(text)
+    return 0
+
+
 def choose(number):
     saves = all_saves()
     if number is not None:
         if not 1 <= number <= len(saves):
             sys.exit("tmux-recover: no save %d; see `tmux-recover list'" % number)
         return saves[number - 1]
-    for s in saves:
-        bare = not agents_in(s[1]) and sum(len(w["panes"]) for x in s[1]["sessions"] for w in x["windows"]) < 2
-        if not s[2] and not s[3] and not bare:
-            return s
+    s = candidate(saves)
+    if s:
+        return s
     if any(s[2] for s in saves):
         sys.exit("tmux-recover: nothing to restore: the saved tmux is still running, or is already restored.\n"
                  "`tmux-recover list' shows the saves, --from N restores one.")
@@ -519,7 +577,10 @@ def restore_session(folder, s, new_ids):
                 tmux("set-option", "-p", "-t", pane, option, value)
             if p.get("agent") and not p["agent"]["problem"]:
                 time.sleep(0.4)  # they all start Node and read a transcript
-        tmux("select-layout", "-t", window, w["layout"])
+        if tmux("select-layout", "-t", window, w["layout"]) is None:
+            # A layout from a newer tmux an older one cannot read
+            print("  %s: the layout did not apply; tiled instead" % window)
+            tmux("select-layout", "-t", window, "tiled")
         if not w["auto"]:
             tmux("rename-window", "-t", window, w["name"])
         active = [p for p in w["panes"] if p["active"]]
@@ -603,7 +664,8 @@ def restore(args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("action", nargs="?", choices=["restore", "save", "list"], default="restore")
+    parser.add_argument("action", nargs="?", choices=["restore", "save", "list", "pending"], default="restore")
+    parser.add_argument("--message", nargs="?", const=True, metavar="CLIENT")
     parser.add_argument("-L", dest="socket", metavar="NAME")
     parser.add_argument("--from", dest="number", type=int, metavar="N")
     parser.add_argument("--dry-run", action="store_true")
@@ -617,6 +679,8 @@ def main():
         return save()
     if args.action == "list":
         return list_saves()
+    if args.action == "pending":
+        return pending(args.message)
     return restore(args)
 
 

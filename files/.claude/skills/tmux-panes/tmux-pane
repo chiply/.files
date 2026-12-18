@@ -80,6 +80,15 @@ may_type() {
     die "refused: you did not open $1. Only the user can allow it, with PREFIX C-y in that pane; ask them" 4
 }
 
+# Keys sent to a pane in copy or view mode go to the mode, not the
+# program: the user is reading its history.
+no_mode() {
+  local mode
+  mode=$(tmux display -p -t "$1" '#{pane_mode}' 2>/dev/null)
+  [ -z "$mode" ] ||
+    die "refused: $1 is in $mode (the user is looking back through it). Wait, or ask them to leave it with q" 4
+}
+
 no_dialog() {
   if is_agent "$1" && dialog_open "$1"; then
     die "refused: $1 is asking the user something. Tell them which window; do not answer for them" 4
@@ -236,6 +245,7 @@ case $cmd in
     [ $# -ge 2 ] || die "send PANE TEXT"
     id=$(resolve "$1") || exit $?; shift
     may_type "$id"
+    no_mode "$id"
     no_dialog "$id"
     # These write the user's defaults for every new session.
     if is_agent "$id" && [[ $* =~ ^[[:space:]]*/(model|effort|config|permissions)([[:space:]]|$) ]]; then
@@ -253,6 +263,7 @@ case $cmd in
     id=$(resolve "$1") || exit $?; shift
     may_type "$id"
     # Out of a dialog is fine, through it is not.
+    no_mode "$id"
     case "$*" in C-c|Escape) ;; *) no_dialog "$id" ;; esac
     tmux send-keys -t "$id" "$@"
     ;;
@@ -264,6 +275,7 @@ case $cmd in
     for l in low medium high xhigh max; do [ "$l" = "$level" ] && break; steps=$((steps + 1)); done
     [ $steps -lt 5 ] || die "effort: no level $level (low, medium, high, xhigh, max)"
     may_type "$id"
+    no_mode "$id"
     case $(pane_opt "$id" @agent_state) in
       idle|done) ;;
       *) die "effort: $id is busy; wait-agent first" 1 ;;
@@ -338,7 +350,11 @@ case $cmd in
       tmux display -p -t "$id" '#{pane_id}' >/dev/null 2>&1 ||
         die "pane $id closed" 1
       (( $(date +%s) >= deadline )) && die "timed out after ${secs}s (state: ${state:-none})" 1
-      sleep 1
+      # Woken by the next state change (claude-agent-state.sh fires
+      # @agent-state; tmux 3.8), and in any case after 3 seconds; a tmux
+      # without events fails at once, and it is a second's sleep.
+      timeout 3 tmux wait-for -E @agent-state >/dev/null 2>&1
+      case $? in 0|124) ;; *) sleep 1 ;; esac
     done
     ;;
 

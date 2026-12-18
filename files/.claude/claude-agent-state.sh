@@ -60,23 +60,33 @@ set -uo pipefail
 [ -n "${TMUX_PANE:-}" ] || exit 0
 command -v tmux >/dev/null 2>&1 || exit 0
 
-# --watch SESSION: until the turn ends, see whether it was interrupted.
+# --watch SESSION: until the turn ends, see whether it was interrupted,
+# or whether the agent died (no hook comes then: it would stay working).
+# It asks tmux nothing until then; the `if' below sets idle only if the
+# pane is still working or blocked.
 if [ "${1:-}" = --watch ]; then
   file="" quiet=0
   while sleep 1; do
-    case $(tmux show -pqv -t "$TMUX_PANE" @agent_state 2>/dev/null) in
-      working|blocked) ;;
-      *) exit 0 ;;
-    esac
-    [ -n "$file" ] ||
-      file=$(grep -lE "\"sessionId\": *\"$2\"" "$HOME"/.claude/sessions/*.json 2>/dev/null | head -1)
+    # The file of the process that is alive: after --resume the dead
+    # one's file, for the same session, can still be there.
+    if [ -z "$file" ]; then
+      any=""
+      for f in $(grep -lE "\"sessionId\": *\"$2\"" "$HOME"/.claude/sessions/*.json 2>/dev/null); do
+        any=$f; p=${f##*/}; kill -0 "${p%.json}" 2>/dev/null && { file=$f; break; }
+      done
+      # Files for the session, none of them alive: it died.
+      [ -n "$file" ] || { [ -n "$any" ] || exit 0; file=$any; }
+    fi
     [ -f "$file" ] || exit 0
+    p=${file##*/}
+    if ! kill -0 "${p%.json}" 2>/dev/null; then
+      quiet=2
     # Twice in a row: at the start of a turn the file can lag behind the
     # hook, and at its end the Stop hook may be about to say `done'.
-    if [[ $(<"$file") =~ \"status\":\ *\"idle\" ]]; then quiet=$((quiet + 1)); else quiet=0; fi
+    elif [[ $(<"$file") =~ \"status\":\ *\"idle\" ]]; then quiet=$((quiet + 1)); else quiet=0; fi
     [ $quiet -ge 2 ] || continue
     tmux if -F -t "$TMUX_PANE" '#{m/r:^(working|blocked)$,#{@agent_state}}' \
-      "set -p -t $TMUX_PANE @agent_state idle ; set -p -t $TMUX_PANE @agent_state_at $(date +%s)" 2>/dev/null
+      "set -p -t $TMUX_PANE @agent_state idle ; set -p -t $TMUX_PANE @agent_state_at $(date +%s) ; set-hook -E @agent-state" 2>/dev/null
     [ -x "$HOME/.tmux/scripts/agent-rows" ] && "$HOME/.tmux/scripts/agent-rows"
     exit 0
   done
@@ -213,7 +223,17 @@ case "$event" in
          set -pu -t "$TMUX_PANE" @agent_transcript \; \
          set -pu -t "$TMUX_PANE" @agent_tasks \; \
          set -pu -t "$TMUX_PANE" @agent_tasks_at \; \
-         set -pu -t "$TMUX_PANE" @agent_prompt_at >/dev/null 2>&1
+         set -pu -t "$TMUX_PANE" @agent_prompt_at \; \
+         set -pu -t "$TMUX_PANE" @agent_model \; \
+         set -pu -t "$TMUX_PANE" @agent_effort \; \
+         set -pu -t "$TMUX_PANE" @agent_cost \; \
+         set -pu -t "$TMUX_PANE" @agent_ctx \; \
+         set -pu -t "$TMUX_PANE" @agent_session \; \
+         set -pu -t "$TMUX_PANE" @agent_watch \; \
+         set -pu -t "$TMUX_PANE" @agent_links >/dev/null 2>&1
+    # The status line publishes only changes: let it publish afresh.
+    sock=${TMUX%%,*}
+    rm -f "${TMPDIR:-/tmp}/claude-sl-${sock//[^[:alnum:]]/_}-${TMUX_PANE#%}"
     rows
     exit 0
     ;;
@@ -237,9 +257,22 @@ prompt=()
 
 [ -n "$transcript" ] && prompt+=(\; set -p -t "$TMUX_PANE" @agent_transcript "$transcript")
 
+# Blocked within a second (tmux 3.8): a monitor on the pane looks at its
+# screen once a second and, when a dialog shows while it is working, says
+# blocked; the Notification hook says so only after some seconds.  The
+# phrases are tmux-pane's dialog_open ones.  Set each time (it replaces
+# itself), last, so a tmux without monitors fails only this.
+prompt+=(\; set-hook -p -t "$TMUX_PANE" -T -B \
+  "@agent-dialog:$TMUX_PANE:#{&&:#{==:#{@agent_state},working},#{C/ri:esc to cancel|enter to confirm|enter to select}}" \
+  "set -p -t $TMUX_PANE @agent_state blocked ; set -pF -t $TMUX_PANE @agent_state_at '#{T:@now}' ; set-hook -E @agent-state ; run-shell -b ~/.tmux/scripts/agent-rows")
+
+# @agent-state: an event for whoever waits on a change (tmux-pane
+# wait-agent, through `wait-for -E'); before the monitor, which an older
+# tmux refuses.
 tmux set -p -t "$TMUX_PANE" @agent_state "$state" \; \
      set -p -t "$TMUX_PANE" @agent_name claude \; \
-     set -p -t "$TMUX_PANE" @agent_state_at "$now" ${prompt[@]+"${prompt[@]}"} >/dev/null 2>&1
+     set -p -t "$TMUX_PANE" @agent_state_at "$now" \; \
+     set-hook -E @agent-state ${prompt[@]+"${prompt[@]}"} >/dev/null 2>&1
 rows
 
 if [ "$state" = working ] && [ -n "$session" ] &&
