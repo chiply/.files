@@ -45,6 +45,29 @@
       },
       "source": "./plugins/bare-demo",
       "category": "development"
+    },
+    {
+      "name": "bash-lsp",
+      "description": "Bash language server (bash-language-server, with shellcheck) for code intelligence",
+      "version": "0.1.0",
+      "author": {
+        "name": "Charlie Holland"
+      },
+      "source": "./plugins/bash-lsp",
+      "category": "development",
+      "strict": false,
+      "lspServers": {
+        "bash": {
+          "command": "bash-language-server",
+          "args": [
+            "start"
+          ],
+          "extensionToLanguage": {
+            ".sh": "shellscript",
+            ".bash": "shellscript"
+          }
+        }
+      }
     }
   ]
 }

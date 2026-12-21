@@ -279,7 +279,8 @@ fi
 # TODO move this to Brewfile
 brew install npm
 npm install -g vscode-json-languageserver
-npm install -g typescript-language-server typescript
+# typescript-language-server (and typescript) come from the Brewfile now:
+# both from npm and brew, their links in /opt/homebrew/bin collide.
 npm install -g eslint
 npm install -g @github/copilot-language-server
 npm i -g svelte-language-server
@@ -295,6 +296,13 @@ npm install -g @mermaid-js/mermaid-cli
 # lsp-mode (wired up in ~/source_code/sql-practice/elisp/sql-practice-lsp.el,
 # which expects the binary at ~/go/bin/sqls — go install's default GOBIN)
 go install github.com/sqls-server/sqls@latest
+
+# chiasmus: an MCP server of call graphs and impact analysis for Claude
+# Code's agents (https://github.com/yogthos/chiasmus).  Pinned: npx would
+# run whatever was published last.  install_claude_plugins.sh registers it,
+# along with the plugins.
+npm install -g chiasmus@0.1.41
+"$REPO_ROOT/install_claude_plugins.sh"
 
 
 # nvm node
@@ -416,6 +424,13 @@ launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.zetta.simple-bar-foc
 OUT="${XDG_CONFIG_HOME:-$HOME/Library/Application Support}/k9s/skins"
 mkdir -p "$OUT"
 curl -L https://github.com/catppuccin/k9s/archive/main.tar.gz | tar xz -C "$OUT" --strip-components=2 k9s-main/dist
+
+# ── agent setup check ────────────────────────────────────────────────
+# Says what of the Claude Code setup above did not take (hooks, plugins,
+# language servers, chiasmus); not a critical failure, since CI has no
+# Claude Code: run it again once that is fixed.
+"$REPO_ROOT/doctor_claude.sh" ||
+    echo "bootstrap: the agent setup is incomplete (above); fix it and run ./doctor_claude.sh" >&2
 
 # ── summary ──────────────────────────────────────────────────────────
 if [ ${#BOOTSTRAP_FAILED[@]} -gt 0 ]; then

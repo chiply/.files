@@ -22,6 +22,7 @@ STATE_SCRIPT="$HOME/.claude/claude-agent-state.sh"
 DIFF_SCRIPT="$HOME/.claude/agent-diff-hook.sh"
 GUARD_SCRIPT="$HOME/.claude/claude-tmux-guard.sh"
 LINK_SCRIPT="$HOME/.claude/claude-agent-link.sh"
+CHECK_SCRIPT="$HOME/.claude/claude-check-edit.py"
 
 command -v jq >/dev/null || { echo "install_claude_hooks: jq not found" >&2; exit 1; }
 
@@ -32,13 +33,13 @@ tmp=$(mktemp)
 trap 'rm -f "$tmp"' EXIT
 
 jq --arg cmd "$SCRIPT" --arg state "$STATE_SCRIPT" --arg diff "$DIFF_SCRIPT" \
-   --arg guard "$GUARD_SCRIPT" --arg link "$LINK_SCRIPT" '
+   --arg guard "$GUARD_SCRIPT" --arg link "$LINK_SCRIPT" --arg check "$CHECK_SCRIPT" '
   # Drop any previous entries of ours, then drop hook groups left empty,
   # so re-running is a replace rather than an append.
   def without_notify:
     (. // [])
     | map(.hooks |= map(select((.command // "")
-                               | test("claude-(notify|agent-state|tmux-guard|agent-link)\\.sh|agent-diff-hook\\.sh") | not)))
+                               | test("claude-(notify|agent-state|tmux-guard|agent-link)\\.sh|agent-diff-hook\\.sh|claude-check-edit\\.py") | not)))
     | map(select((.hooks | length) > 0));
   # claude-agent-state.sh publishes working/blocked/done on the tmux pane,
   # and logs subagents and background commands.
@@ -68,6 +69,10 @@ jq --arg cmd "$SCRIPT" --arg state "$STATE_SCRIPT" --arg diff "$DIFF_SCRIPT" \
   # before the command starts, 20-90 ms, up to ~300 ms in big trees).
   | .hooks.PostToolUse += [{ matcher: "Edit|Write|MultiEdit|NotebookEdit|Bash",
                              hooks: [{ type: "command", command: $diff, async: true }] }]
+  # Lints the lines an agent just wrote and hands it what is wrong there
+  # (exit 2).  Synchronous: its answer has to reach the agent.
+  | .hooks.PostToolUse += [{ matcher: "Edit|Write|MultiEdit",
+                             hooks: [{ type: "command", command: $check, timeout: 30 }] }]
   # Links this agent to the session it sent a message to, for the sidebar.
   | .hooks.PostToolUse += [{ matcher: "SendMessage",
                              hooks: [{ type: "command", command: $link, async: true }] }]
@@ -85,4 +90,4 @@ jq --arg cmd "$SCRIPT" --arg state "$STATE_SCRIPT" --arg diff "$DIFF_SCRIPT" \
 jq -e . "$tmp" >/dev/null
 cat "$tmp" > "$SETTINGS"
 
-echo "install_claude_hooks: wired $SCRIPT, $STATE_SCRIPT, $DIFF_SCRIPT, $GUARD_SCRIPT and $LINK_SCRIPT into $SETTINGS"
+echo "install_claude_hooks: wired $SCRIPT, $STATE_SCRIPT, $DIFF_SCRIPT, $GUARD_SCRIPT, $LINK_SCRIPT and $CHECK_SCRIPT into $SETTINGS"
