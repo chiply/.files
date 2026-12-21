@@ -116,6 +116,14 @@ brew "pgcli"
 brew "duckdb"
 brew "sqlparse"      # provides the sqlformat CLI (zetta tools/sql.el formatting)
 brew "go"            # also needed to build the sqls SQL language server
+# Language servers and linters for Claude Code's agents (install_claude_plugins.sh,
+# ~/.claude/claude-check-edit.py): pyright-lsp, typescript-lsp (JS too) and
+# bash-lsp run these; the edit check runs ruff and shellcheck.
+brew "pyright"
+brew "typescript-language-server"
+brew "bash-language-server"
+brew "ruff"
+brew "shellcheck"
 brew "libpq"         # psql; keg-only, sql-practice.el uses the full path
 brew "mysql-client"  # keg-only, same deal
 brew "pnpm"

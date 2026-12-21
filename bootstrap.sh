@@ -279,7 +279,8 @@ fi
 # TODO move this to Brewfile
 brew install npm
 npm install -g vscode-json-languageserver
-npm install -g typescript-language-server typescript
+# typescript-language-server (and typescript) come from the Brewfile now:
+# both from npm and brew, their links in /opt/homebrew/bin collide.
 npm install -g eslint
 npm install -g @github/copilot-language-server
 npm i -g svelte-language-server
@@ -295,6 +296,13 @@ npm install -g @mermaid-js/mermaid-cli
 # lsp-mode (wired up in ~/source_code/sql-practice/elisp/sql-practice-lsp.el,
 # which expects the binary at ~/go/bin/sqls — go install's default GOBIN)
 go install github.com/sqls-server/sqls@latest
+
+# chiasmus: an MCP server of call graphs and impact analysis for Claude
+# Code's agents (https://github.com/yogthos/chiasmus).  Pinned: npx would
+# run whatever was published last.  install_claude_plugins.sh registers it,
+# along with the plugins.
+npm install -g chiasmus@0.1.41
+"$REPO_ROOT/install_claude_plugins.sh"
 
 
 # nvm node
