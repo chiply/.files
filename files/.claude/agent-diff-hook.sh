@@ -30,6 +30,14 @@
 #       when you send a prompt (UserPromptSubmit; not a background
 #       task's result, which reaches Claude as a prompt too)
 #
+# An agent can work in more than one repository.  The one it started in
+# gets its session and turn lines as above; another gets them just
+# before the agent's first change there in the turn (PreToolUse on its
+# edits, and on Bash for every repository the session has worked in),
+# dated when the turn began.  A shell command is compared in each of
+# those repositories, so `cd ../infra && make fmt' is seen too; a
+# repository the session has never edited is not watched that way.
+#
 # A tree is a snapshot of the working tree, untracked files included,
 # made through a temporary index: your index is untouched.  agent-diff
 # diffs against them to show what changed this turn or this session.
@@ -57,17 +65,41 @@ IFS=$'\x1f' read -r event tool file session cwd prompt_kind source use_id < <(
 case "${event:-}:${tool:-}" in
   PreToolUse:Bash|PostToolUse:Bash)
     dir=${cwd:-$PWD} ;;
+  PreToolUse:Edit|PreToolUse:Write|PreToolUse:MultiEdit|PreToolUse:NotebookEdit|\
   PostToolUse:Edit|PostToolUse:Write|PostToolUse:MultiEdit|PostToolUse:NotebookEdit)
     [ -n "${file:-}" ] || exit 0
     case "$file" in /*) ;; *) file="${cwd:-.}/$file" ;; esac
     # Through symlinks (~/.tmux.conf links into ~/.files): the
     # repository is the target's.
     file=$(realpath "$file" 2>/dev/null || printf '%s' "$file")
-    dir=$(dirname "$file") ;;
+    dir=$(dirname "$file")
+    # Before a Write that makes a directory, it is not there yet.
+    while [ ! -d "$dir" ] && [ "$dir" != / ] && [ "$dir" != . ]; do dir=$(dirname "$dir"); done ;;
   SessionStart:*|UserPromptSubmit:*)
     [ "$event" = UserPromptSubmit ] && [ "$prompt_kind" = notification ] && exit 0
     dir=${cwd:-$PWD} ;;
   *) exit 0 ;;
+esac
+
+log_dir="${XDG_STATE_HOME:-$HOME/.local/state}/agent-diff"
+mkdir -p "$log_dir" 2>/dev/null || exit 0
+
+# What a session has done, across repositories:
+#   SESSION.turn    when your last prompt to it was sent (epoch seconds)
+#   SESSION.turned  the repositories with a snapshot of that turn
+#   SESSION.roots   every repository it has worked in
+# An agent can edit more than one repository; the one it started in is
+# snapshotted at each prompt, the others just before its first change
+# there in the turn (ensure_turn, below).
+state_dir="$log_dir/sessions"
+mkdir -p "$state_dir" 2>/dev/null || exit 0
+sstate="$state_dir/$(printf '%s' "${session:-none}" | tr -c 'A-Za-z0-9_.-' _)"
+case "$event" in
+  UserPromptSubmit)
+    date +%s > "$sstate.turn"
+    : > "$sstate.turned" ;;
+  SessionStart)
+    find "$state_dir" -type f -mtime +30 -delete 2>/dev/null ;;
 esac
 
 root=""
@@ -76,8 +108,9 @@ if [ -d "$dir" ] && root=$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null);
   # what Emacs' file-truename gives.
   root=$(cd "$root" && pwd -P) || root=""
 fi
-# After Bash the repository is the one the command started in (below).
-[ -n "$root" ] || [ "$event:$tool" = PostToolUse:Bash ] || exit 0
+# A shell command can change repositories other than the one it starts
+# in (below).
+[ -n "$root" ] || [ "$tool" = Bash ] || exit 0
 
 pane=${TMUX_PANE:-}
 agent=""
@@ -86,11 +119,12 @@ if [ -n "$pane" ] && command -v tmux >/dev/null 2>&1; then
   [ -n "$agent" ] || agent=$(tmux show -pqv -t "$pane" @agent_session 2>/dev/null)
 fi
 
-log_dir="${XDG_STATE_HOME:-$HOME/.local/state}/agent-diff"
-mkdir -p "$log_dir" 2>/dev/null || exit 0
-log="$log_dir/$(printf '%s' "$root" | tr / '!').jsonl"
+log_of() { printf '%s/%s.jsonl' "$log_dir" "$(printf '%s' "$1" | tr / '!')"; }
+log=""
+[ -n "$root" ] && log=$(log_of "$root")
 
-# snapshot: print the tree of the working tree, untracked files included.
+# snapshot: print the tree of the working tree of $root, untracked files
+# included.
 snapshot() {
   local tmp gd tree
   tmp=$(mktemp -d "${TMPDIR:-/tmp}/agent-diff.XXXXXX") || return 1
@@ -115,9 +149,11 @@ lock() {
 }
 unlock() { rmdir "$log.lock" 2>/dev/null; }
 
+# line EVENT [PATH TOOL TREE START AT]: append a line to $log.  AT, when
+# given, stands for now.
 line() {
   local json
-  json=$(jq -cn --arg event "$1" --argjson at "$(date +%s)" --arg session "${session:-}" \
+  json=$(jq -cn --arg event "$1" --argjson at "${6:-$(date +%s)}" --arg session "${session:-}" \
      --arg pane "$pane" --arg agent "$agent" --arg path "${2:-}" --arg tool "${3:-}" \
      --arg tree "${4:-}" --arg start "${5:-}" \
      '{event: $event, session: $session, at: $at, pane: $pane, agent: $agent}
@@ -129,7 +165,30 @@ line() {
   unlock
 }
 
-# Where the snapshot taken before a Bash command waits for its result.
+remember_root() {
+  grep -qxF "$root" "$1" 2>/dev/null || printf '%s\n' "$root" >> "$1"
+}
+
+turned() { grep -qxF "$root" "$sstate.turned" 2>/dev/null; }
+
+# ensure_turn TREE: give $root this turn's baseline, TREE, unless it has
+# one: TREE is taken before the agent's first change there in the turn.
+# Dated when the turn began, so the turn's edits there count from then.
+# A repository the session never worked in also gets its session line.
+ensure_turn() {
+  local at
+  [ -n "${session:-}" ] && [ -n "$root" ] || return 0
+  turned && return 0
+  grep -qF "\"event\":\"session\",\"session\":\"$session\"" "$log" 2>/dev/null ||
+    line session "" "" "$1"
+  at=$(cat "$sstate.turn" 2>/dev/null)
+  [[ $at =~ ^[0-9]+$ ]] || at=""
+  line turn "" "" "$1" "" "$at"
+  remember_root "$sstate.turned"
+  remember_root "$sstate.roots"
+}
+
+# Where the snapshots taken before a Bash command wait for its result.
 pending_dir="$log_dir/pending"
 pending="$pending_dir/$(printf '%s' "${session:-none}-${use_id:-none}" | tr -c 'A-Za-z0-9_.-' _)"
 
@@ -138,27 +197,42 @@ case "$event:$tool" in
     mkdir -p "$pending_dir" 2>/dev/null || exit 0
     # Forget snapshots whose command never reported back.
     find "$pending_dir" -type f -mmin +1440 -delete 2>/dev/null
-    tree=$(snapshot) && printf '%s\t%s\t%s\n' "$tree" "$root" "$(date +%s)" > "$pending" ;;
+    : > "$pending"
+    started=$(date +%s)
+    # Every repository the session has worked in, not only this one: a
+    # command can `cd ../other' and change it.
+    roots=$( { [ -n "$root" ] && printf '%s\n' "$root"; cat "$sstate.roots" 2>/dev/null; } |
+             awk 'NF && !seen[$0]++')
+    while IFS= read -r root; do
+      [ -n "$root" ] && [ -d "$root" ] || continue
+      log=$(log_of "$root")
+      tree=$(snapshot) || continue
+      ensure_turn "$tree"
+      printf '%s\t%s\t%s\n' "$tree" "$root" "$started" >> "$pending"
+    done <<<"$roots"
+    exit 0 ;;
   PostToolUse:Bash)
     [ -f "$pending" ] || exit 0
-    IFS=$'\t' read -r before before_root started < "$pending"; rm -f "$pending"
-    # The command may have moved the agent (cd): compare in the
-    # repository the first snapshot was of.
-    if [ -n "$before_root" ] && [ "$before_root" != "$root" ]; then
-      [ -d "$before_root" ] || exit 0
-      root=$before_root
-      log="$log_dir/$(printf '%s' "$root" | tr / '!').jsonl"
-    fi
-    after=$(snapshot) || exit 0
-    [ "$before" = "$after" ] && exit 0
-    git -C "$root" -c core.quotepath=off diff-tree -r --name-only --no-renames "$before" "$after" \
-        2>/dev/null |
-      while IFS= read -r path; do line edit "$path" Bash "" "${started:-}"; done ;;
+    while IFS=$'\t' read -r before root started; do
+      [ -n "$root" ] && [ -d "$root" ] || continue
+      log=$(log_of "$root")
+      after=$(snapshot) || continue
+      [ "$before" = "$after" ] && continue
+      git -C "$root" -c core.quotepath=off diff-tree -r --name-only --no-renames "$before" "$after" \
+          2>/dev/null |
+        while IFS= read -r path; do line edit "$path" Bash "" "${started:-}"; done
+    done < "$pending"
+    rm -f "$pending"
+    [ -n "$log" ] || exit 0 ;;
+  PreToolUse:*)
+    turned || { tree=$(snapshot) && ensure_turn "$tree"; } ;;
   PostToolUse:*)
     real_dir=$(cd "$dir" && pwd -P) || exit 0
     rel="${real_dir#"$root"}/$(basename "$file")"
+    remember_root "$sstate.roots"
     line edit "${rel#/}" "$tool" ;;
   SessionStart:*)
+    remember_root "$sstate.roots"
     # A resumed session keeps the snapshot of its start.
     if [ -n "${session:-}" ] && [ "$source" != startup ] &&
        grep -qF "\"event\":\"session\",\"session\":\"$session\"" "$log" 2>/dev/null; then
@@ -166,6 +240,8 @@ case "$event:$tool" in
     fi
     tree=$(snapshot) && line session "" "" "$tree" ;;
   UserPromptSubmit:*)
+    remember_root "$sstate.roots"
+    remember_root "$sstate.turned"
     tree=$(snapshot) && line turn "" "" "$tree" ;;
 esac
 

@@ -80,7 +80,10 @@ jq --arg cmd "$SCRIPT" --arg state "$STATE_SCRIPT" --arg diff "$DIFF_SCRIPT" \
   | .hooks.PostToolUse += [{ matcher: "SendMessage",
                              hooks: [{ type: "command", command: $link, async: true }] }]
   | .hooks.PreToolUse = ((.hooks.PreToolUse | without_notify)
-                         + [{ matcher: "Bash", hooks: [{ type: "command", command: $diff }] }]
+                         # Before a shell command, and before an edit in a repository
+                         # with no snapshot of this turn yet.
+                         + [{ matcher: "Bash|Edit|Write|MultiEdit|NotebookEdit",
+                              hooks: [{ type: "command", command: $diff }] }]
                          # Keeps one agent from typing into the pane of another.
                          + [{ matcher: "Bash", hooks: [{ type: "command", command: $guard }] }])
   # It also snapshots the working tree when a session starts and when
