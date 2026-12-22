@@ -11,8 +11,8 @@ pane=${1:?pane} secs=${2:-0} status=${3:-0}
 [[ $secs =~ ^[0-9]+$ ]] || exit 0
 min=$(tmux show -gqv @notify-after)
 (( secs >= ${min:-30} )) || exit 0
-# Looked at: the active pane of a window some client shows.
-[ "$(tmux display -p -t "$pane" '#{&&:#{pane_active},#{window_active_clients}}')" = 1 ] && exit 0
+# Looked at: its window in a focused terminal or on screen in Emacs.
+~/.tmux/scripts/pane-in-view "$pane" && exit 0
 # Agents tell you themselves (claude-notify.sh).
 [ -n "$(tmux show -pqv -t "$pane" @agent_state)" ] && exit 0
 
@@ -23,6 +23,6 @@ if [ "$status" = 0 ]; then title="Done in $took"; else title="Failed ($status) a
 message="${cmd:-a command} · $where"
 
 esc() { printf '%s' "${1-}" | jq -Rs .; }
-emacsclient --eval "(zetta-notify $(esc "$message") $(esc "$title"))" >/dev/null 2>&1 ||
+~/.local/bin/emacsclient-live --eval "(zetta-notify $(esc "$message") $(esc "$title"))" >/dev/null 2>&1 ||
   osascript -e "display notification $(esc "$message") with title $(esc "$title")" >/dev/null 2>&1
 exit 0

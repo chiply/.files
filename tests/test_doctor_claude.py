@@ -17,7 +17,7 @@ import unittest
 DOCTOR = os.path.join(os.path.dirname(__file__), "..", "doctor_claude.sh")
 HOOKS = {
     "claude-agent-state.sh": ["SessionStart", "UserPromptSubmit", "Stop", "SessionEnd"],
-    "claude-notify.sh": ["Stop"],
+    "claude-notify.sh": ["UserPromptSubmit", "Stop", "Notification"],
     "agent-diff-hook.sh": ["SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse"],
     "claude-tmux-guard.sh": ["PreToolUse"],
     "claude-agent-link.sh": ["PostToolUse"],

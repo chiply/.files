@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# emacsclient-live ARGS...: emacsclient on the Emacs daemon that is running.
+#
+# A daemon's socket is named after its build (src, mac: see ~/bin/zemacs),
+# not "server", so a bare emacsclient finds none and the scripts that
+# call it quietly fall back to whatever they do without Emacs.
+# $EMACS_SOCKET_NAME wins; else src, then server, then any other socket
+# in $TMPDIR/emacsUID.  Exits 1 when there is none.
+set -u
+if [ -n "${EMACS_SOCKET_NAME:-}" ]; then
+  exec emacsclient -s "$EMACS_SOCKET_NAME" "$@"
+fi
+dir=${TMPDIR:-/tmp}
+dir="${dir%/}/emacs$(id -u)"
+for socket in "$dir/src" "$dir/server" "$dir"/*; do
+  [ -S "$socket" ] && exec emacsclient -s "$socket" "$@"
+done
+exit 1
