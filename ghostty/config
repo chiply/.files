@@ -1,8 +1,15 @@
-theme = Zenbones Light
+# The palette Emacs fits to its theme (Zenbones, refitted): Emacs writes
+# ~/.config/ghostty/themes/zetta on every theme change and sends Ghostty
+# SIGUSR2 to reload, so this app and the terminals inside Emacs show the
+# same sixteen colours (docs/ansi-palette.md in .zetta.d).  bootstrap.sh
+# seeds the file from Zenbones Light until Emacs first writes it.
+theme = zetta
 font-family = "Terminess Nerd Font"
 font-size = 14
-background = #fafafa
 background-opacity = 1.0
+# Bold text keeps its colour (no brightening), as in ghostel: the ladder
+# says prominence with weight, so a bold slot must not move to another rung.
+bold-color =
 command = "/bin/zsh"
 cursor-style = block
 cursor-style-blink = true

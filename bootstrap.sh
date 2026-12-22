@@ -97,6 +97,13 @@ python3 "$REPO_ROOT/main.py"
 # ghostty config (macOS reads from Application Support, not XDG)
 ln -s -f "$REPO_ROOT/ghostty/config" "$HOME/Library/Application Support/com.mitchellh.ghostty/config"
 
+# ghostty's theme `zetta' is written by Emacs (the palette it fits to its
+# theme); until Emacs first runs, Zenbones Light stands in.
+if [ ! -e "$HOME/.config/ghostty/themes/zetta" ]; then
+    mkdir -p "$HOME/.config/ghostty/themes"
+    cp "$REPO_ROOT/ghostty/themes/Zenbones Light" "$HOME/.config/ghostty/themes/zetta"
+fi
+
 # ghostty cursor shaders
 if [ ! -d "$HOME/Library/Application Support/com.mitchellh.ghostty/shaders" ]; then
     git clone https://github.com/sahaj-b/ghostty-cursor-shaders \

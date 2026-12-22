@@ -196,9 +196,13 @@ in `zetta-ghostel-contrast-targets`. **That repo owns these numbers** — changi
 a rung there restyles this bar. `docs/ansi-palette.md` there is the full
 writeup.
 
-It works outside Emacs too: the standalone Ghostty app is configured on
-*Zenbones Light*, the same theme ghostel refits, so the bar reads as the same
-palette in both hosts — fitted in one, raw in the other.
+It works outside Emacs too: Emacs writes the palette it fitted as the Ghostty
+theme `zetta` (`~/.config/ghostty/themes/zetta`) on every theme change and
+tells Ghostty to reload, so the bar is the same sixteen colours in both hosts.
+
+`palette-lint` checks the rule below across the terminal configs and the
+programs themselves: it runs each one in a scratch tmux server and lists any
+colour that is not a slot.
 
 ### Rules for editing
 
@@ -224,7 +228,9 @@ palette in both hosts — fitted in one, raw in the other.
 |---|---|
 | `.tmux/themes/tomorrow-powerline.tmux` | status bar, pane borders, copy mode, popups, clock |
 | `.config/gitmux/gitmux.cfg` | the git segment's three text rungs |
-| `.tmux.conf` | the fzf popup theme |
+| `.config/fzf/fzfrc` | every fzf: the shell's, fzf-tab's, the tmux popups' |
+| `.config/starship.toml` | the shell prompt (the bar's pills and slants) |
+| `.config/bat/config` | bat, `cat` and `man` (the `ansi` theme) |
 
 ## Files
 

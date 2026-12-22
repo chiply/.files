@@ -1,1 +1,146 @@
 "$schema" = 'https://starship.rs/config-schema.json'
+
+# The prompt, in three lines so the first never has to wrap:
+#
+#   1  where:  the directory, then git (branch, state, counts)
+#   2  when:   date and time, how long the last command took, its exit
+#              status when it failed, and the environment (python, node,
+#              k8s, aws, ...) where there is one
+#   3  the agent the pane belongs to, if any, then the input
+#
+# Every past prompt keeps all of it: scrollback says where each command
+# ran, when, and how long it took.
+#
+# Colours are ANSI slots only (docs/ansi-palette.md in .zetta.d), so the
+# Emacs theme restyles them, on the same prominence ladder as the tmux
+# bar:  0 wash  |  8 subtle  |  15 mid  |  7 body ink
+# A pill is ground 0 with ink 7; an emphasised one is reversed, ink 7 as
+# ground, and bold.  Its ends are the bar's slants: \uE0BA on the left,
+# \uE0BC on the right (in Emacs, zetta-ghostel draws them as cell SVGs).
+# Line 2 always holds the time, so no line is ever empty.
+
+add_newline = true
+command_timeout = 500
+
+format = """
+$username$hostname\
+[\uE0BA](fg:7)$directory[\uE0BC](fg:7)\
+( [\uE0BA](fg:0)$git_branch$git_state$git_status[\uE0BC](fg:0))\
+$line_break\
+[\uE0BA](fg:0)$time[\uE0BC](fg:0)\
+( [\uE0BA](fg:0)$cmd_duration[\uE0BC](fg:0))\
+( [\uE0BA](fg:7)$status[\uE0BC](fg:7))\
+( [\uE0BA](fg:0)$python$nodejs$golang$rust$terraform$docker_context$kubernetes$aws[ ](bg:0)[\uE0BC](fg:0))\
+$line_break\
+${env_var.ZETTA_PANE_AGENT}\
+$character"""
+
+[username]
+style_user = "fg:8"
+style_root = "bold fg:7"
+format = "[$user]($style)[@](fg:8)"
+
+[hostname]
+style = "fg:8"
+format = "[$hostname$ssh_symbol]($style) "
+
+[directory]
+style = "bold fg:0 bg:7"
+read_only_style = "bold fg:0 bg:7"
+read_only = " \uF023"
+format = "[ $path]($style)[$read_only]($read_only_style)[ ]($style)"
+truncation_length = 20
+truncate_to_repo = false
+home_symbol = "~"
+
+[git_branch]
+style = "fg:7 bg:0"
+symbol = "\uE725 "
+format = "[ $symbol$branch(:$remote_branch) ]($style)"
+
+[git_state]
+style = "bold fg:7 bg:0"
+format = '[\($state( $progress_current/$progress_total)\) ]($style)'
+
+[git_status]
+style = "fg:7 bg:0"
+format = "([$all_status$ahead_behind]($style))"
+conflicted = "=${count} "
+ahead = "↑${count} "
+behind = "↓${count} "
+diverged = "↑${ahead_count}↓${behind_count} "
+up_to_date = ""
+untracked = "?${count} "
+stashed = "*${count} "
+modified = "!${count} "
+staged = "+${count} "
+renamed = "»${count} "
+deleted = "✘${count} "
+
+[time]
+disabled = false
+style = "fg:7 bg:0"
+time_format = "%d.%m.%y %H:%M:%S"
+format = "[ $time ]($style)"
+
+[cmd_duration]
+# Always, as the old prompt did: the duration is part of the record.
+min_time = 0
+show_milliseconds = true
+style = "fg:7 bg:0"
+format = "[ took $duration ]($style)"
+
+[status]
+disabled = false
+style = "bold fg:0 bg:7"
+symbol = "✘ "
+format = "[ $symbol$status ]($style)"
+pipestatus = true
+pipestatus_format = "[ $symbol$pipestatus ]($style)"
+pipestatus_segment_format = "$status"
+pipestatus_separator = "|"
+
+[python]
+style = "fg:7 bg:0"
+format = '[ py ${pyenv_prefix}(${version})(\($virtualenv\))]($style)'
+
+[nodejs]
+style = "fg:7 bg:0"
+format = "[ node $version]($style)"
+
+[golang]
+style = "fg:7 bg:0"
+format = "[ go $version]($style)"
+
+[rust]
+style = "fg:7 bg:0"
+format = "[ rs $version]($style)"
+
+[terraform]
+style = "fg:7 bg:0"
+format = "[ tf $workspace]($style)"
+
+[docker_context]
+style = "fg:7 bg:0"
+format = "[ docker $context]($style)"
+
+[kubernetes]
+disabled = false
+style = "fg:7 bg:0"
+format = '[ k8s $context( \($namespace\))]($style)'
+
+[aws]
+style = "fg:7 bg:0"
+format = '[ aws $profile( \($region\))]($style)'
+
+# A shell in a pane an agent opened (tmux-pane run/agent) says whose it
+# is, faintly; .zshrc sets the variable from the pane's @spawned_name.
+[env_var.ZETTA_PANE_AGENT]
+style = "fg:8"
+format = "[\U000F06A9 $env_value ]($style)"
+
+# Every sign here is one Terminus has, or a Nerd Font one (Terminess, its
+# patched twin): a sign from a fallback font makes the row taller in Emacs.
+[character]
+success_symbol = "[›](fg:15)"
+error_symbol = "[›](bold fg:7)"
