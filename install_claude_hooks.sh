@@ -62,6 +62,9 @@ jq --arg cmd "$SCRIPT" --arg state "$STATE_SCRIPT" --arg diff "$DIFF_SCRIPT" \
   | reduce ("SessionStart", "SessionEnd", "PostToolUse", "Notification",
             "StopFailure", "SubagentStart", "SubagentStop") as $e
       (.; .hooks[$e] = ((.hooks[$e] | without_notify) | with_state))
+  # Notification: a "needs you" banner (a permission, a question) where
+  # tmux swallows the banner of Claude Code itself.  Async, as Stop.
+  | .hooks.Notification += [{ hooks: [{ type: "command", command: $cmd, async: true }] }]
   # agent-diff-hook.sh logs each file an agent edits, for the Emacs
   # agent-diff; async, so it never slows the agent down.
   # After Bash too: the files a shell command changed, found against a

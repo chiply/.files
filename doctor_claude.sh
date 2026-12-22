@@ -42,7 +42,7 @@ if [[ ! -f "$SETTINGS" ]]; then
 else
   for want in \
       "claude-agent-state.sh:SessionStart UserPromptSubmit Stop SessionEnd" \
-      "claude-notify.sh:Stop" \
+      "claude-notify.sh:UserPromptSubmit Stop Notification" \
       "agent-diff-hook.sh:SessionStart UserPromptSubmit PreToolUse PostToolUse" \
       "claude-tmux-guard.sh:PreToolUse" \
       "claude-agent-link.sh:PostToolUse" \

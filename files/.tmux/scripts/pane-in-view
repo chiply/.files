@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# pane-in-view PANE: exit 0 when you can see tmux PANE now, 1 if not.
+#
+# For the notifications (notify-done, claude-notify.sh): no banner for
+# what is in front of you.  Seen is its window shown
+#   - by a terminal that has focus: a client tmux marks `focused' (it
+#     reports focus: focus-events is on), not a control-mode client and
+#     not one of tmuxel's (its sessions are _tmuxel_*); or
+#   - in Emacs, in a tmuxel buffer on screen in the frame that has focus
+#     (zetta-tmuxel-window-in-view-p, through emacsclient-live).
+# tmux's own #{window_active_clients} counts tmuxel's clients, including
+# its read-only monitor, so it says seen for windows nobody looks at.
+set -u
+pane=${1:?pane}
+window=$(tmux display -p -t "$pane" '#{window_id}' 2>/dev/null)
+[ -n "$window" ] || exit 1
+tmux list-clients -F '#{client_flags}|#{window_id}|#{client_session}' 2>/dev/null |
+  awk -F'|' -v w="$window" '
+    $2 == w && $1 ~ /(^|,)focused(,|$)/ && $1 !~ /control-mode/ && $3 !~ /^_tmuxel_/ { seen = 1 }
+    END { exit !seen }' && exit 0
+ec=${EMACSCLIENT_LIVE:-$HOME/.local/bin/emacsclient-live}
+[ -x "$ec" ] || exit 1
+limit=()
+command -v timeout >/dev/null && limit=(timeout 2)
+[ "$("${limit[@]}" "$ec" --eval \
+  "(and (fboundp 'zetta-tmuxel-window-in-view-p) (zetta-tmuxel-window-in-view-p \"$window\"))" \
+  2>/dev/null)" = t ]
