@@ -282,6 +282,19 @@ Inspect it and the .rej files in $SRC_DIR, or rebuild without the patches:
 $REJECTS"
 fi
 
+# Our own fixes, in emacs-patches/ beside this script: not emacs-plus's, so
+# applied even with EMACS_SRC_SKIP_PATCHES.  A reject is fatal here too.
+#   ns-drag-redisplay-abort  a drag over a frame redisplays while Emacs
+#                            waits for input, where any signal, even a
+#                            caught one, aborts Emacs (2026-12-24 crash)
+OWN_PATCH_DIR="$(cd "$(dirname "$0")" && pwd)/emacs-patches"
+for patch_file in "$OWN_PATCH_DIR"/*.patch; do
+    [ -e "$patch_file" ] || continue
+    say "applying $(basename "$patch_file")"
+    patch -p1 --no-backup-if-mismatch --forward -d "$SRC_DIR" < "$patch_file" \
+        || die "$(basename "$patch_file") no longer applies to $REVISION: see $OWN_PATCH_DIR"
+done
+
 # ---------------------------------------------------------------------------
 # Configure
 # ---------------------------------------------------------------------------

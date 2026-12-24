@@ -1,0 +1,24 @@
+--- a/src/nsterm.m	2026-12-24 13:54:04
++++ b/src/nsterm.m	2026-12-24 13:54:04
+@@ -9670,11 +9670,21 @@
+   /* Input events won't be processed until the drop happens on macOS,
+      so call this function instead.  */
+   XSETFRAME (frame, emacsframe);
++
++  /* This runs from the run loop, while Emacs waits for input, and a
++     signal then aborts Emacs, even one that is caught: redisplay of a
++     mode line that calls `truncate-string-to-width', which catches an
++     args-out-of-range of its own, killed it at the first drag over the
++     frame.  As in `windowDidResize:' and the appearance change hook.  */
++  bool owfi = waiting_for_input;
++  waiting_for_input = false;
+ 
+   safe_calln (Vns_drag_motion_function, frame,
+ 	      make_fixnum (x), make_fixnum (y));
+ 
+   redisplay ();
++
++  waiting_for_input = owfi;
+ #endif
+ 
+   unbind_to (count, Qnil);
