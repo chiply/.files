@@ -360,6 +360,30 @@ CONFIGURE_ARGS=(
 
 cd "$SRC_DIR"
 
+# Build for the macOS this machine runs, with its SDK.  An SDK newer than
+# the OS (Xcode with the macOS 27 SDK on macOS 26) has functions the OS
+# does not, and configure's checks only link against the SDK: it took
+# pipe2 as there, it was linked to nothing, and every subprocess crashed
+# Emacs, the build's own included (2026-12-24).  The deployment target
+# alone does not stop that, so the SDK of the OS's major version is used
+# when the selected one is newer: the Command Line Tools keep one.
+OS_VERSION="$(sw_vers -productVersion)"
+OS_MAJOR="${OS_VERSION%%.*}"
+if [ -z "${SDKROOT:-}" ]; then
+    SDK_MAJOR="$(xcrun --show-sdk-version 2>/dev/null | cut -d. -f1)"
+    if [ -n "$SDK_MAJOR" ] && [ "$SDK_MAJOR" -gt "$OS_MAJOR" ]; then
+        OS_SDK="/Library/Developer/CommandLineTools/SDKs/MacOSX$OS_MAJOR.sdk"
+        [ -d "$OS_SDK" ] || die "the selected SDK is macOS $SDK_MAJOR but this is macOS $OS_VERSION, and there is no $OS_SDK:
+install the Command Line Tools for macOS $OS_MAJOR, or set SDKROOT to an SDK no newer than the OS"
+        export SDKROOT="$OS_SDK"
+    fi
+fi
+if [ -z "${MACOSX_DEPLOYMENT_TARGET:-}" ]; then
+    MACOSX_DEPLOYMENT_TARGET="$(echo "$OS_VERSION" | cut -d. -f1-2)"
+    export MACOSX_DEPLOYMENT_TARGET
+fi
+say "macOS $MACOSX_DEPLOYMENT_TARGET target, SDK ${SDKROOT:-$(xcrun --show-sdk-path 2>/dev/null)}"
+
 say "autogen"
 ./autogen.sh
 
