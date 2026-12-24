@@ -15,8 +15,9 @@
 # Emacs theme restyles them, on the same prominence ladder as the tmux
 # bar:  0 wash  |  8 subtle  |  15 mid  |  7 body ink
 # A pill is ground 0 with ink 7; an emphasised one is reversed, ink 7 as
-# ground, and bold.  Its ends are the bar's slants: \uE0BA on the left,
-# \uE0BC on the right (in Emacs, zetta-ghostel draws them as cell SVGs).
+# ground, and bold.  Its ends are round, \uE0B6 on the left and \uE0B4
+# on the right, so a prompt never reads as tmux's pane header or bar,
+# whose ends are slants (in Emacs, zetta-ghostel draws both as cell SVGs).
 # Line 2 always holds the time, so no line is ever empty.
 
 add_newline = true
@@ -24,13 +25,13 @@ command_timeout = 500
 
 format = """
 $username$hostname\
-[\uE0BA](fg:7)$directory[\uE0BC](fg:7)\
-( [\uE0BA](fg:0)$git_branch$git_state$git_status[\uE0BC](fg:0))\
+[\uE0B6](fg:7)$directory[\uE0B4](fg:7)\
+( [\uE0B6](fg:0)$git_branch$git_state$git_status[\uE0B4](fg:0))\
 $line_break\
-[\uE0BA](fg:0)$time[\uE0BC](fg:0)\
-( [\uE0BA](fg:0)$cmd_duration[\uE0BC](fg:0))\
-( [\uE0BA](fg:7)$status[\uE0BC](fg:7))\
-( [\uE0BA](fg:0)$python$nodejs$golang$rust$terraform$docker_context$kubernetes$aws[ ](bg:0)[\uE0BC](fg:0))\
+[\uE0B6](fg:0)$time[\uE0B4](fg:0)\
+( [\uE0B6](fg:0)$cmd_duration[\uE0B4](fg:0))\
+( [\uE0B6](fg:7)$status[\uE0B4](fg:7))\
+( [\uE0B6](fg:0)$python$nodejs$golang$rust$terraform$docker_context$kubernetes$aws[ ](bg:0)[\uE0B4](fg:0))\
 $line_break\
 ${env_var.ZETTA_PANE_AGENT}\
 $character"""
