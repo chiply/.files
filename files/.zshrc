@@ -595,6 +595,40 @@ if [[ -n "$TMUX_PANE" ]]; then
   }
 fi
 
+# The prompt in one line (starship-sparse.toml) while the pane's
+# @prompt_sparse is on, as tmux resolves it: the pane's, else its
+# window's, else global.  Read when the shell starts and on SIGUSR1,
+# which is how tmuxel (, T h in Emacs) says it changed, to the shell
+# whose pid is the pane's @prompt_pid; the prompt on screen is redrawn
+# at once.  `prompt-sparse' toggles it from here.
+_zetta_prompt_density() {
+  local sparse
+  [[ -n "$TMUX_PANE" ]] && sparse=$(tmux display -p -t "$TMUX_PANE" '#{@prompt_sparse}' 2>/dev/null)
+  if [[ "$sparse" == on ]]; then
+    export STARSHIP_CONFIG=~/.config/starship-sparse.toml
+  else
+    unset STARSHIP_CONFIG
+  fi
+}
+_zetta_prompt_density
+TRAPUSR1() {
+  _zetta_prompt_density
+  zle && zle reset-prompt
+  return 0
+}
+# Only a shell named here is sent the signal (one without the trap would
+# die of it); a shell started inside this one takes over until it ends.
+[[ -n "$TMUX_PANE" ]] && tmux set -p -t "$TMUX_PANE" @prompt_pid $$ 2>/dev/null
+prompt-sparse() {
+  [[ -n "$TMUX_PANE" ]] || { print -u2 "prompt-sparse: not in tmux"; return 1; }
+  if [[ "$STARSHIP_CONFIG" == *sparse* ]]; then
+    tmux set -p -t "$TMUX_PANE" @prompt_sparse off
+  else
+    tmux set -p -t "$TMUX_PANE" @prompt_sparse on
+  fi
+  _zetta_prompt_density
+}
+
 # Command state on the tmux pane (@cmd_state etc.) for tmuxel's sidebar.
 # Last, so it wraps the final precmd.
 [[ -f ~/.config/zsh/tmux-command-status.zsh ]] && source ~/.config/zsh/tmux-command-status.zsh
