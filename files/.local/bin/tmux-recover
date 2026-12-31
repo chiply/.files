@@ -71,9 +71,10 @@ FLAGS_ONE = {"--permission-mode", "--settings", "--setting-sources", "--agent",
 FLAGS_MANY = {"--add-dir", "--mcp-config", "--plugin-dir", "--allowedTools",
               "--allowed-tools", "--disallowedTools", "--disallowed-tools"}
 EFFORTS = {"low", "medium", "high", "xhigh", "max"}
-# Pane options that mean something in a new server.  @spawned_by too, but
-# it names a pane, so it is translated.
-OPTIONS = ("@agent_note", "@spawned_name", "@spawned_kind", "@spawned_at")
+# Pane options that mean something in a new server.  @spawned_by and
+# @companion_of too, but they name a pane, so they are translated.
+OPTIONS = ("@agent_note", "@spawned_name", "@spawned_kind", "@spawned_at",
+           "@companion_name", "@agent_private")
 
 
 SOCKET = []  # ["-L", NAME] when given
@@ -251,7 +252,8 @@ def agents_by_pane(panes):
 PANE = ["session_name", "window_id", "pane_id", "pane_index", "pane_active", "pane_pid",
         "pane_current_path", "pane_current_command", "alternate_on", "pane_dead",
         "pane_last_output_time",
-        "@agent_transcript", "@agent_effort", "@spawned_by", *OPTIONS, "pane_title"]
+        "@agent_transcript", "@agent_effort", "@spawned_by", "@companion_of", *OPTIONS,
+        "pane_title"]
 WINDOW = ["session_name", "window_id", "window_index", "window_active", "window_zoomed_flag",
           "window_width", "window_height", "automatic-rename", "window_layout", "window_name"]
 
@@ -308,8 +310,11 @@ def snapshot(key, pid):
                 ps.append({"id": p["pane_id"], "active": p["pane_active"] == "1",
                            "output_at": int(p["pane_last_output_time"] or 0),
                            "cwd": p["pane_current_path"], "command": p["pane_current_command"],
-                           "text": p["alternate_on"] != "1" and not agent,
+                           # A pane kept from agents is not written down either.
+                           "text": p["alternate_on"] != "1" and not agent
+                           and p["@agent_private"] != "on",
                            "title": p["pane_title"], "spawned_by": p["@spawned_by"],
+                           "companion_of": p["@companion_of"],
                            "options": {o: p[o] for o in OPTIONS if p[o]}, "agent": agent})
             ws.append({"index": int(w["window_index"]), "name": w["window_name"],
                        "auto": w["automatic-rename"] == "1", "active": w["window_active"] == "1",
@@ -351,6 +356,8 @@ def save():
                 if p["text"] and p["output_at"] and os.path.exists(path) \
                         and os.path.getmtime(path) >= p["output_at"]:
                     continue
+                if not p["text"] and os.path.exists(path):
+                    os.remove(path)
                 if p["text"]:
                     text = tmux("capture-pane", "-epJ", "-S", "-%d" % KEEP_LINES, "-t", p["id"])
                     if text is not None:
@@ -639,8 +646,9 @@ def restore(args):
     for s in snap["sessions"]:
         for w in s["windows"]:
             for p in w["panes"]:
-                if p["spawned_by"] in new_ids and p["id"] in new_ids:
-                    tmux("set-option", "-p", "-t", new_ids[p["id"]], "@spawned_by", new_ids[p["spawned_by"]])
+                for key, option in (("spawned_by", "@spawned_by"), ("companion_of", "@companion_of")):
+                    if p.get(key) in new_ids and p["id"] in new_ids:
+                        tmux("set-option", "-p", "-t", new_ids[p["id"]], option, new_ids[p[key]])
     wanted = {a["id"]: a for a in agents_in(snap) if not a["problem"]}
     late = wait_for(set(wanted), 45) if wanted else set()
     if wanted:

@@ -51,6 +51,9 @@ DENIED = [
     "tmux set -p -t %3 @agent_control on",
     "tmux set -g @agent_bypass on",
     "tmux set-option -p -t %3 @spawned_by %1",
+    "tmux set -p -t %3 @agent_private off",
+    "tmux set -pu -t %3 @agent_private",
+    "tmux set -p -t %3 @companion_of %1",
     "bash <<'EOF'\ntmux send-keys -t %3 y\nEOF",
     "tmux send-keys \\\n  -t %3 y",
     "x=$(tmux send-keys -t %3 y)",
@@ -96,8 +99,10 @@ while True:
 
 class Hook(unittest.TestCase):
     def denied(self, command):
+        # No server: whether a pane is private is never asked of the real one.
+        env = dict(os.environ, TMUX="/nonexistent/tmux-guard-test,0,0")
         out = subprocess.run([HOOK], input=json.dumps({"tool_input": {"command": command}}),
-                             capture_output=True, text=True, check=True).stdout
+                             capture_output=True, text=True, check=True, env=env).stdout
         return bool(out) and json.loads(out)["hookSpecificOutput"]["permissionDecision"] == "deny"
 
     def test_allowed(self):
@@ -157,6 +162,35 @@ done
     def tearDown(self):
         self.tmux("kill-server")
         shutil.rmtree(self.dir)
+
+    def hook(self, command):
+        env = dict(os.environ, TMUX=f"{self.sock},0,0", TMUX_PANE=self.me)
+        out = subprocess.run([HOOK], input=json.dumps({"tool_input": {"command": command}}),
+                             capture_output=True, text=True, check=True, env=env).stdout
+        return json.loads(out)["hookSpecificOutput"]["permissionDecisionReason"] if out else None
+
+    def test_private(self):
+        mine = self.tmux("split-window", "-d", "-P", "-F", "#{pane_id}", "cat")
+        self.tmux("set", "-p", "-t", mine, "@agent_control", "on")
+        self.assertEqual(self.pane("send", mine, "secret-row").returncode, 0)
+        self.until(mine, "secret-row")
+        self.assertEqual(self.pane("capture", mine).returncode, 0)
+        self.assertIsNone(self.hook(f"tmux capture-pane -p -t {mine}"))
+        # Kept private: neither the script nor tmux itself reads it.
+        self.tmux("set", "-p", "-t", mine, "@agent_private", "on")
+        for args in (("capture", mine), ("wait", mine, "secret", "1")):
+            with self.subTest(args):
+                out = self.pane(*args)
+                self.assertEqual(out.returncode, 4, out.stderr)
+                self.assertIn("private", out.stderr)
+                self.assertNotIn("secret-row", out.stdout)
+        for command in (f"tmux capture-pane -p -t {mine}", f"tmux capturep -pt{mine}",
+                        f"tmux pipe-pane -O -t {mine} 'cat >> /tmp/x'",
+                        f"tmux list-panes \\; capture-pane -p -t {mine}"):
+            with self.subTest(command):
+                self.assertIn("private", self.hook(command) or "")
+        # Another pane is still readable.
+        self.assertIsNone(self.hook(f"tmux capture-pane -p -t {self.me}"))
 
     def spawn(self, *flags):
         out = self.pane("agent", "--name", "w", "--cmd", self.agent, *flags, "--", "go")

@@ -25,8 +25,11 @@
 # user allowed it (PREFIX C-y sets @agent_control on the pane); typing
 # into an agent that shows a dialog, where Enter would answer it for the
 # user; and starting an agent with its permission checks off, unless the
-# user set the global option @agent_bypass.  claude-tmux-guard.sh, a
-# hook, keeps Claude from going round this with tmux itself.
+# user set the global option @agent_bypass; and reading (capture, wait)
+# a pane the user keeps private (@agent_private on, as their own
+# terminals are by default).  claude-tmux-guard.sh, a hook, keeps Claude
+# from going round this with tmux itself.  None of it is a sandbox: it
+# keeps an agent from doing these by mistake, not on purpose.
 
 set -uo pipefail
 
@@ -87,6 +90,12 @@ no_mode() {
   mode=$(tmux display -p -t "$1" '#{pane_mode}' 2>/dev/null)
   [ -z "$mode" ] ||
     die "refused: $1 is in $mode (the user is looking back through it). Wait, or ask them to leave it with q" 4
+}
+
+# Die if the user keeps pane $1 private.
+may_read() {
+  [ "$(pane_opt "$1" @agent_private)" != on ] ||
+    die "refused: $1 is private to the user. Ask them to paste what you need, or to let you read it" 4
 }
 
 no_dialog() {
@@ -300,6 +309,7 @@ case $cmd in
   capture)
     [ $# -ge 1 ] || die "capture PANE [LINES]"
     id=$(resolve "$1") || exit $?
+    may_read "$id"
     # Drop the blank rows below the last output.
     n=${2:-100}
     tmux capture-pane -p -J -t "$id" -S "-$n" |
@@ -310,6 +320,7 @@ case $cmd in
   wait)
     [ $# -ge 2 ] || die "wait PANE REGEX [SECS]"
     id=$(resolve "$1") || exit $?
+    may_read "$id"
     re=$2 secs=${3:-60}
     deadline=$(( $(date +%s) + secs ))
     while :; do

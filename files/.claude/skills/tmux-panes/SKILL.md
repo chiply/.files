@@ -47,6 +47,10 @@ with PREFIX C-y. Do not use `tmux send-keys` instead: a hook blocks it,
 and for the same reason. To test something against tmux, use a server of
 your own (`tmux -L NAME`).
 
+`capture` and `wait` refuse a pane the user keeps private (exit 4): their
+own terminals are, by default. Do not read it some other way; ask them to
+paste what you need, or to let you read it.
+
 ## How to use it well
 
 - **Always pass `--name`**: a short, specific label (`api-server`,
