@@ -601,8 +601,9 @@ fi
 # which is how tmuxel (, T h in Emacs) says it changed, to the shell
 # whose pid is the pane's @prompt_pid; the prompt on screen is redrawn
 # at once.  `prompt-sparse' toggles it from here.
+# Outside tmux the shell's own ZETTA_PROMPT_SPARSE says it instead.
 _zetta_prompt_density() {
-  local sparse
+  local sparse=${ZETTA_PROMPT_SPARSE:-}
   [[ -n "$TMUX_PANE" ]] && sparse=$(tmux display -p -t "$TMUX_PANE" '#{@prompt_sparse}' 2>/dev/null)
   if [[ "$sparse" == on ]]; then
     export STARSHIP_CONFIG=~/.config/starship-sparse.toml
@@ -620,14 +621,30 @@ TRAPUSR1() {
 # die of it); a shell started inside this one takes over until it ends.
 [[ -n "$TMUX_PANE" ]] && tmux set -p -t "$TMUX_PANE" @prompt_pid $$ 2>/dev/null
 prompt-sparse() {
-  [[ -n "$TMUX_PANE" ]] || { print -u2 "prompt-sparse: not in tmux"; return 1; }
-  if [[ "$STARSHIP_CONFIG" == *sparse* ]]; then
-    tmux set -p -t "$TMUX_PANE" @prompt_sparse off
+  if [[ -n "$TMUX_PANE" ]]; then
+    tmux set -p -t "$TMUX_PANE" @prompt_sparse \
+      $([[ "$STARSHIP_CONFIG" == *sparse* ]] && echo off || echo on)
+  elif [[ "$STARSHIP_CONFIG" == *sparse* ]]; then
+    export ZETTA_PROMPT_SPARSE=off
   else
-    tmux set -p -t "$TMUX_PANE" @prompt_sparse on
+    export ZETTA_PROMPT_SPARSE=on
   fi
   _zetta_prompt_density
 }
+# hud [both|tmux|prompt]: less around this pane (~/.tmux/scripts/hud);
+# outside tmux there is only the prompt.
+hud() {
+  if [[ -n "$TMUX_PANE" ]]; then ~/.tmux/scripts/hud "${1:-both}"
+  else prompt-sparse; fi
+}
+# ^Xv (like tmux's PREFIX V): the same, at the prompt, without running a command.
+_zetta_hud_widget() {
+  hud >/dev/null 2>&1
+  _zetta_prompt_density
+  zle reset-prompt
+}
+zle -N _zetta_hud_widget
+bindkey '^Xv' _zetta_hud_widget
 
 # Command state on the tmux pane (@cmd_state etc.) for tmuxel's sidebar.
 # Last, so it wraps the final precmd.
