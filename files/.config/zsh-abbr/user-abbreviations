@@ -1,5 +1,5 @@
-abbr "bat"="bat --theme=GitHub --style='numbers,changes,header'"
-abbr "cat"="bat --theme=GitHub --style='numbers,changes,header'"
+abbr "bat"="bat --style='numbers,changes,header'"
+abbr "cat"="bat --style='numbers,changes,header'"
 abbr "kctx"="kubectx"
 abbr "kneat"="kubectl-neat"
 abbr "kns"="kubens"

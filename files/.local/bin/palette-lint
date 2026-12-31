@@ -1,0 +1,279 @@
+#!/usr/bin/env python3
+"""Find terminal colours that cannot follow the Emacs theme.
+
+Emacs refits the 16 ANSI slots to its theme (see docs/ansi-palette.md in
+.zetta.d); the 256-colour cube and truecolor name exact colours and never
+change.  So anything drawn in a terminal should use slots 0-15 or the
+default colours, and this lists what does not:
+
+    palette-lint            both passes
+    palette-lint --static   configs only: hex and 256-cube colours in them
+    palette-lint --live     run each tool and read the colours it sends
+    palette-lint -v         with an example of each offending colour
+
+The live pass runs every probe in a tmux server of its own (a socket in a
+new temporary directory, never the default server), in an interactive
+zsh, so the probes get your aliases and FZF_DEFAULT_OPTS, and with
+COLORTERM=truecolor as your real panes have.  It reads the screen back
+with `capture-pane -e', which keeps each cell's colour as the program
+set it.
+
+A line of a config that means to use an exact colour can say so with
+`palette-lint: ignore'.  Exit status: 0 clean, 1 something found.
+"""
+
+import argparse
+import glob
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+
+HOME = os.path.expanduser("~")
+
+# -- What is drawn in a terminal ---------------------------------------------
+
+# Configs whose colours end up in a terminal.  GUI programs (Ghostty
+# itself, simple-bar, borders, the wallpaper) draw their own pixels and
+# are not here.
+STATIC = [
+    "~/.zshrc",
+    "~/.tmux.conf",
+    "~/.tmux/themes/*",
+    "~/.tmux/scripts/*",
+    "~/.config/zsh/*",
+    "~/.config/starship.toml",
+    "~/.config/gitmux/*",
+    "~/.config/atuin/*.toml",
+    "~/.config/bat/config",
+    "~/.claude/themes/*.json",
+    "~/.claude/statusline-command.sh",
+    "~/.gitconfig",
+]
+
+# name, command (run by `zsh -ic' in ~/.files, a git repository), keys
+# that end it, seconds to wait for it to draw.
+PROBES = [
+    ("prompt", None, None, 4),
+    ("fzf", "seq 40 | fzf", ["C-c"], 2),
+    ("fzf-tab", "_palette_lint_fzf_tab", ["C-c"], 2),
+    ("cat (bat)", "cat --color=always --paging=never main.py | head -30", None, 2),
+    ("man (bat)", "man ls", ["q"], 3),
+    ("ls (eza)", "ls -la", None, 2),
+    ("git log", "git -c color.ui=always log --graph --decorate --oneline -12", None, 2),
+    ("git status", "git -c color.ui=always status -sb", None, 2),
+    ("git diff", "git -c color.ui=always show --stat --patch HEAD~1 | head -40", None, 2),
+    ("rg", "rg --color=always -n def main.py | head -20", None, 2),
+    ("jq", "printf '{\"a\":[1,\"b\",null,true]}' | jq -C .", None, 2),
+    ("btop", "btop", ["q"], 3),
+    ("htop", "htop", ["q"], 3),
+]
+
+# Probes whose exact colours are accepted, and why: shown, not counted.
+KNOWN = {
+    "btop": "its themes take exact colours only, and its one 16-slot theme "
+            "(TTY) paints the graphs red, yellow and green",
+}
+
+# A stand-in for fzf-tab's own popup: fzf with the flags its zstyle sets.
+FZF_TAB_SHIM = ("_palette_lint_fzf_tab() { local -a f; "
+                "zstyle -a ':fzf-tab:*' fzf-flags f; seq 40 | fzf $f; }")
+
+# -- Reading colours out of SGR ----------------------------------------------
+
+SGR = re.compile(r"\x1b\[([0-9;:]*)m")
+
+
+def colours(params):
+    """Yield (kind, value) for each colour PARAMS (an SGR's numbers) sets.
+    KIND is slot, cube or rgb; default colours yield nothing."""
+    p = [int(x) if x.isdigit() else 0 for x in re.split("[;:]", params)] if params else [0]
+    i = 0
+    while i < len(p):
+        n = p[i]
+        if 30 <= n <= 37 or 40 <= n <= 47:
+            yield "slot", n % 10
+        elif 90 <= n <= 97 or 100 <= n <= 107:
+            yield "slot", n % 10 + 8
+        elif n in (38, 48, 58) and i + 1 < len(p):
+            if p[i + 1] == 5 and i + 2 < len(p):
+                c = p[i + 2]
+                yield ("slot" if c < 16 else "cube"), c
+                i += 2
+            elif p[i + 1] == 2 and i + 4 < len(p):
+                yield "rgb", "#%02x%02x%02x" % tuple(p[i + 2:i + 5])
+                i += 4
+        i += 1
+
+
+def census(text):
+    """Count the colours TEXT sets: {kind: {value: count}}."""
+    out = {"slot": {}, "cube": {}, "rgb": {}}
+    for m in SGR.finditer(text):
+        for kind, value in colours(m.group(1)):
+            out[kind][value] = out[kind].get(value, 0) + 1
+    return out
+
+
+# -- Static pass -------------------------------------------------------------
+
+HEX = re.compile(r"(?<![\w&])#[0-9a-fA-F]{6}\b")
+CUBE = re.compile(r"\b(?:colou?r)(1[6-9]|[2-9][0-9]|1[0-9][0-9]|2[0-5][0-9])\b"
+                  r"|\b[34]8;5;(1[6-9]|[2-9][0-9]|1[0-9][0-9]|2[0-5][0-9])\b"
+                  r"|\b[34]8;2;"
+                  r"|\bansi256\(")
+COMMENT = re.compile(r"^\s*(#|;|//|--)(\s|$)")
+
+
+def static_files():
+    seen = []
+    for pattern in STATIC:
+        for path in sorted(glob.glob(os.path.expanduser(pattern))):
+            real = os.path.realpath(path)
+            if os.path.isfile(real) and real not in seen:
+                seen.append(real)
+                yield path, real
+
+
+def static_pass(verbose):
+    found = 0
+    for path, real in static_files():
+        try:
+            with open(real, encoding="utf-8", errors="replace") as f:
+                lines = f.readlines()
+        except OSError:
+            continue
+        for n, line in enumerate(lines, 1):
+            if COMMENT.match(line) or "palette-lint: ignore" in line:
+                continue
+            hits = [m.group(0) for m in HEX.finditer(line)] + \
+                   [m.group(0) for m in CUBE.finditer(line)]
+            if hits:
+                found += 1
+                where = path.replace(HOME, "~", 1)
+                shown = ", ".join(dict.fromkeys(hits))
+                print(f"  {where}:{n}: {shown}")
+                if verbose:
+                    print(f"      {line.strip()[:110]}")
+    return found
+
+
+# -- Live pass ---------------------------------------------------------------
+
+class Scratch:
+    """A tmux server of our own, on a socket in a new temporary directory."""
+
+    def __init__(self, cwd):
+        self.dir = tempfile.mkdtemp(prefix="palette-lint-", dir="/tmp")
+        if not self.dir:
+            raise SystemExit("palette-lint: no scratch directory")
+        self.sock = os.path.join(self.dir, "s")
+        self.cwd = cwd
+        self.env = {k: v for k, v in os.environ.items()
+                    if not k.startswith("TMUX")}
+        self.tmux("-f", "/dev/null", "new-session", "-d", "-x", "140", "-y", "45",
+                  "-c", cwd, "-e", "COLORTERM=truecolor", "sleep 600")
+        self.tmux("set", "-g", "default-terminal", "tmux-256color")
+        self.tmux("set", "-g", "remain-on-exit", "on")
+
+    def tmux(self, *args):
+        r = subprocess.run(["tmux", "-S", self.sock, *args], env=self.env,
+                           capture_output=True, text=True, check=False)
+        return r.stdout
+
+    def close(self):
+        # Only ever the server this object started, on its own socket.
+        if self.sock and os.path.exists(self.sock):
+            self.tmux("kill-server")
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+    def run(self, command, keys, wait):
+        shell = os.environ.get("SHELL", "/bin/zsh")
+        if command is None:
+            argv = [shell, "-i"]
+        else:
+            argv = [shell, "-ic", f"{FZF_TAB_SHIM}\n{command}\nsleep 5"]
+        self.tmux("respawn-pane", "-k", "-c", self.cwd, "-e", "COLORTERM=truecolor",
+                  "-t", "=0:0.0", *argv)
+        # At least WAIT seconds, then until the screen holds still for half
+        # a second, and never more than five seconds past WAIT.
+        start = time.time()
+        text, last, still = "", None, None
+        while time.time() - start < wait + 5:
+            time.sleep(0.25)
+            text = self.tmux("capture-pane", "-p", "-e", "-J", "-t", "=0:0.0")
+            if text == last and text.strip():
+                still = still or time.time()
+                if time.time() - start >= wait and time.time() - still >= 0.5:
+                    break
+            else:
+                still = None
+            last = text
+        for key in keys or []:
+            self.tmux("send-keys", "-t", "=0:0.0", key)
+        return text
+
+
+def live_pass(verbose, only):
+    if not shutil.which("tmux"):
+        print("  (no tmux: skipped)")
+        return 0
+    cwd = os.path.join(HOME, ".files")
+    if not os.path.isdir(cwd):
+        cwd = HOME
+    found = 0
+    scratch = Scratch(cwd)
+    try:
+        for name, command, keys, wait in PROBES:
+            if only and not any(o in name for o in only):
+                continue
+            tool = (command or "").split()[0] if command else None
+            if tool and not tool.startswith("_") and tool not in ("cat", "ls", "man") \
+               and not shutil.which(tool):
+                print(f"  {name:<12} not installed")
+                continue
+            c = census(scratch.run(command, keys, wait))
+            slots = sum(c["slot"].values())
+            cube, rgb = c["cube"], c["rgb"]
+            bad = len(cube) + len(rgb)
+            verdict = "ok" if not bad else "known" if name in KNOWN else "FIXED COLOURS"
+            print(f"  {name:<12} {verdict:<14} slots {slots:>4}  cube {sum(cube.values()):>4}"
+                  f"  rgb {sum(rgb.values()):>4}")
+            if bad and name in KNOWN:
+                print(f"      {KNOWN[name]}")
+            elif bad:
+                found += 1
+                if verbose:
+                    top = sorted(list(cube.items()) + list(rgb.items()),
+                                 key=lambda kv: -kv[1])[:8]
+                    print("      " + "  ".join(f"{v}×{n}" for v, n in top))
+    finally:
+        scratch.close()
+    return found
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--static", action="store_true", help="configs only")
+    ap.add_argument("--live", action="store_true", help="running tools only")
+    ap.add_argument("-v", "--verbose", action="store_true")
+    ap.add_argument("only", nargs="*", help="live probes whose names contain these")
+    a = ap.parse_args()
+    both = not (a.static or a.live)
+    found = 0
+    if a.static or both:
+        print("Configs (hex and 256-cube colours):")
+        n = static_pass(a.verbose)
+        print("  none" if not n else f"  {n} line(s)")
+        found += n
+    if a.live or both:
+        print("Running tools (colours they send):")
+        found += live_pass(a.verbose, a.only)
+    return 1 if found else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

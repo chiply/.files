@@ -1,0 +1,70 @@
+#!/usr/bin/env bash
+# Less around a pane, for a small window: tmux's status lines and the
+# pane headers, and the shells' three-line prompt.
+#
+#   hud [both|tmux|prompt] [SESSION WINDOW]
+#
+# Toggles, for SESSION and WINDOW (default: those of $TMUX_PANE):
+#   tmux    status off for the session, pane-border-status off for the
+#           window; back on, both are unset so tmux.conf holds again
+#   prompt  @prompt_sparse on or off on each pane of the window, and
+#           SIGUSR1 to the shell each pane names in @prompt_pid (.zshrc
+#           sets it once its trap is in place; a shell without the trap
+#           would die of the signal, so no other process is sent it)
+#   both    the two, to the same state: sparse unless both already are
+#
+# Bound to PREFIX V h/t/s in tmux.conf and to ^Xv in zsh; in Emacs,
+# tmuxel's , T h h/t/s does the same for the buffer you are in.
+
+set -uo pipefail
+
+what=${1:-both}
+session=${2:-}
+window=${3:-}
+# Both or neither: half a target must not fall back to this pane's.
+if [ $# -ge 2 ]; then
+  [ -n "$session" ] && [ -n "$window" ] || { echo "hud: give SESSION and WINDOW" >&2; exit 2; }
+else
+  [ -n "${TMUX_PANE:-}" ] || { echo "hud: not in tmux" >&2; exit 3; }
+  session=$(tmux display -p -t "$TMUX_PANE" '#{session_id}')
+  window=$(tmux display -p -t "$TMUX_PANE" '#{window_id}')
+fi
+
+tmux_sparse() {
+  [ "$(tmux show -qv -t "$session:" status)" = off ] &&
+    [ "$(tmux show -wqv -t "$window" pane-border-status)" = off ]
+}
+
+prompt_sparse() {
+  [ "$(tmux display -p -t "$window" '#{@prompt_sparse}')" = on ]
+}
+
+set_tmux() {
+  if [ "$1" = on ]; then
+    tmux set -t "$session:" status off \; set -w -t "$window" pane-border-status off
+  else
+    tmux set -u -t "$session:" status \; set -wu -t "$window" pane-border-status
+  fi
+}
+
+set_prompt() {
+  local pane pid
+  tmux list-panes -t "$window" -F '#{pane_id} #{@prompt_pid}' |
+    while read -r pane pid; do
+      if [ "$1" = on ]; then tmux set -p -t "$pane" @prompt_sparse on
+      else tmux set -p -t "$pane" @prompt_sparse off; fi
+      [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null && kill -USR1 "$pid"
+    done
+}
+
+flip() { if "$1"; then echo off; else echo on; fi; }
+
+case $what in
+  tmux)   v=$(flip tmux_sparse); set_tmux "$v"; msg="tmux: sparse $v" ;;
+  prompt) v=$(flip prompt_sparse); set_prompt "$v"; msg="prompt: sparse $v" ;;
+  both)
+    if tmux_sparse && prompt_sparse; then v=off; else v=on; fi
+    set_tmux "$v"; set_prompt "$v"; msg="tmux and prompt: sparse $v" ;;
+  *) echo "usage: hud [both|tmux|prompt] [SESSION WINDOW]" >&2; exit 2 ;;
+esac
+tmux display -d 1500 "$msg" 2>/dev/null || true

@@ -1,0 +1,47 @@
+"$schema" = 'https://starship.rs/config-schema.json'
+
+# The prompt in one line, for a small window: the terminals at the
+# bottom of Emacs (tmuxel's companion terminals), or wherever you turn
+# the heads-up display down.  .zshrc uses this file in place of
+# starship.toml while the pane's @prompt_sparse is on; `prompt-sparse'
+# in the shell, or tmuxel's , T h s in Emacs, toggles it.
+#
+#   ~/.files dev ✘1 ›
+#
+# Where, the branch, a failure, whose pane it is, then the input: what
+# the three-line prompt has that a command's output needs read beside it.
+# The time, durations and environments stay in the full prompt.
+# Colours as in starship.toml: ANSI slots on the prominence ladder.
+
+add_newline = false
+command_timeout = 500
+
+format = "$directory$git_branch$status${env_var.ZETTA_PANE_AGENT}$character"
+
+[directory]
+style = "bold fg:7"
+read_only_style = "fg:8"
+read_only = " \uF023"
+format = "[$path]($style)[$read_only]($read_only_style) "
+truncation_length = 2
+truncate_to_repo = true
+home_symbol = "~"
+
+[git_branch]
+style = "fg:8"
+symbol = ""
+format = "[$branch]($style) "
+
+[status]
+disabled = false
+style = "bold fg:7"
+symbol = "✘"
+format = "[$symbol$status]($style) "
+
+[env_var.ZETTA_PANE_AGENT]
+style = "fg:8"
+format = "[\U000F06A9 $env_value ]($style)"
+
+[character]
+success_symbol = "[›](fg:15)"
+error_symbol = "[›](bold fg:7)"

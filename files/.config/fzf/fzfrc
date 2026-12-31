@@ -1,0 +1,26 @@
+# fzf's options, for every fzf: the shell's, fzf-tab's and the tmux popups'.
+# Read through FZF_DEFAULT_OPTS_FILE, which .zshrc and .tmux.conf both set.
+#
+# Colours are ANSI slots, never hex: only slots 0-15 follow the Emacs
+# theme (docs/ansi-palette.md in .zetta.d).  -1 is fzf's "terminal
+# default", which is how the popup takes the page itself as its ground.
+#   -1  the page   |  0  wash  |  8  subtle  |  15  mid  |  7  body ink
+# hl/hl+ are bold because the ladder has no rung above 7 to spend on the
+# matched characters.
+--color=fg:7,bg:-1,hl:bold:7
+--color=fg+:7,bg+:0,hl+:bold:7
+--color=info:15,prompt:7,pointer:7
+--color=marker:7,spinner:15,header:8
+--color=border:0,gutter:-1,scrollbar:0
+--color=separator:0
+--border=rounded
+--margin=0,1
+--padding=0,1
+--info=inline-right
+--separator='─'
+--scrollbar='│'
+--ellipsis='…'
+--highlight-line
+--prompt='▸ '
+--pointer='▸'
+--marker='●'

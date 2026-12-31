@@ -27,6 +27,8 @@ agent ── hooks, status line ──▶ pane options ──▶ status bar, PRE
 | `@spawned_by`, `@spawned_name`, `@spawned_kind` | which agent opened the pane, and as what | `tmux-pane` |
 | `@agent_links` | who this agent waits for or wrote to, and until when | `tmux-pane`, `claude-agent-link.sh` |
 | `@agent_control` | `on`: you let agents type into this pane | you, `PREFIX C-y` |
+| `@companion_of`, `@companion_name` | a terminal of yours beside an agent: which agent, and its name | tmuxel (`tmuxel-companion`) |
+| `@agent_private` | `on`: agents may not read this pane (your terminals start so) | tmuxel, you |
 
 tmuxel's README, "What feeds the agents section", has the full format.
 
@@ -134,6 +136,8 @@ that time means "Yes". So:
 | No agent started without permission checks | `tmux-pane` |
 | Agents started by agents start no more | `tmux-pane` |
 | No `tmux send-keys`, `paste-buffer` or `pipe-pane -I` directly, and no granting itself the consent above | `claude-tmux-guard.sh`, a hook |
+| No reading a pane you keep private (`@agent_private on`) | `tmux-pane` (`capture`, `wait`), the hook (`capture-pane`, `pipe-pane`) |
+| A private pane's text is not saved | `tmux-recover` |
 
 The hook holds with permissions bypassed too. It leaves alone
 `send-keys -X` (copy mode) and tmux servers named with `-L` or `-S`, so
@@ -143,7 +147,9 @@ To let agents start others without permission checks, set it yourself:
 `tmux set -g @agent_bypass on`.
 
 **It is a guard rail, not a sandbox.** A script that calls tmux itself, or
-Emacs, gets past the hook, and other harnesses do not run it. A dialog
+Emacs, gets past the hook, and other harnesses do not run it.  A private
+pane is kept from agents reading it by mistake: anything running as you
+can still read it. A dialog
 worded in a way `dialog_open` does not know goes unseen.
 
 ### When something is refused and should not be

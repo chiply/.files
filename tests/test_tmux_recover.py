@@ -213,6 +213,33 @@ class Recover(unittest.TestCase):
         self.assertEqual(self.tmux("show", "-gv", "@recover-noticed"), "on")
         self.assertEqual(self.recover("pending", "--message").returncode, 0)
 
+    def test_private_terminal(self):
+        """A terminal of yours comes back tied to its agent, its text unsaved."""
+        self.agent("0", "one")
+        agent = self.tmux("display", "-p", "-t", "0:0.0", "#{pane_id}")
+        term = self.tmux("new-session", "-d", "-s", "terminals", "-P", "-F", "#{pane_id}",
+                         "-c", self.path("one"))
+        self.tmux("set", "-p", "-t", term, "@companion_of", agent)
+        self.tmux("set", "-p", "-t", term, "@companion_name", "db")
+        open_ = self.tmux("split-window", "-d", "-P", "-F", "#{pane_id}", "-t", "terminals")
+        time.sleep(1.5)
+        self.recover("save")
+        folder = glob.glob(self.path(".local/state/tmux-recover/servers/*/text"))[0]
+        self.assertIn(term, os.listdir(folder))
+        # Made private: what was written goes, and nothing more is.
+        self.tmux("set", "-p", "-t", term, "@agent_private", "on")
+        self.recover("save")
+        self.assertNotIn(term, os.listdir(folder))
+        self.assertIn(open_, os.listdir(folder))
+        self.crash()
+        done = self.recover("--yes")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        agent = self.tmux("display", "-p", "-t", "0:0.0", "#{pane_id}")
+        term = self.tmux("display", "-p", "-t", "terminals:0.0", "#{pane_id}")
+        self.assertEqual(self.tmux("show", "-pv", "-t", term, "@companion_of"), agent)
+        self.assertEqual(self.tmux("show", "-pv", "-t", term, "@companion_name"), "db")
+        self.assertEqual(self.tmux("show", "-pv", "-t", term, "@agent_private"), "on")
+
     def test_text_of_closed_panes_is_pruned(self):
         self.tmux("new-session", "-d", "-s", "0", "-x", "80", "-y", "20")
         self.tmux("split-window", "-d", "-t", "0")

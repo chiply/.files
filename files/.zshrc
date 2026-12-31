@@ -129,12 +129,12 @@ zinit ice wait'0' lucid atinit'
   zstyle ":completion:*" list-colors "${(s.:.)LS_COLORS}"
 
   # fzf-tab settings
-  zstyle ":fzf-tab:*" fzf-flags --color=fg:#4d4d4c,bg:#ffffff,hl:#555555,fg+:#1a1a1a,bg+:#e8e8e8,hl+:#333333,info:#888888,prompt:#555555,pointer:#333333,marker:#555555,spinner:#888888,header:#8e908c,border:#d6d6d6
+  # fzf-tab's colours come from ~/.config/fzf/fzfrc like every fzf's.
   zstyle ":fzf-tab:complete:cd:*" fzf-preview "eza --icons=auto -1 --color=always \$realpath"
   zstyle ":fzf-tab:complete:ls:*" fzf-preview "eza --icons=auto -1 --color=always \$realpath"
-  zstyle ":fzf-tab:complete:cat:*" fzf-preview "bat --theme=GitHub --style=numbers --color=always --line-range :200 \$realpath 2>/dev/null"
-  zstyle ":fzf-tab:complete:bat:*" fzf-preview "bat --theme=GitHub --style=numbers --color=always --line-range :200 \$realpath 2>/dev/null"
-  zstyle ":fzf-tab:complete:vim:*" fzf-preview "bat --theme=GitHub --style=numbers --color=always --line-range :200 \$realpath 2>/dev/null"
+  zstyle ":fzf-tab:complete:cat:*" fzf-preview "bat --style=numbers --color=always --line-range :200 \$realpath 2>/dev/null"
+  zstyle ":fzf-tab:complete:bat:*" fzf-preview "bat --style=numbers --color=always --line-range :200 \$realpath 2>/dev/null"
+  zstyle ":fzf-tab:complete:vim:*" fzf-preview "bat --style=numbers --color=always --line-range :200 \$realpath 2>/dev/null"
   zstyle ":fzf-tab:complete:export:*" fzf-preview "echo \$word"
   zstyle ":fzf-tab:complete:(-command-|-parameter-|-brace-parameter-|export|unset|expand):*" fzf-preview "echo \${(P)word}"
 '
@@ -325,26 +325,9 @@ npx() {
 # ============================================================================
 # FZF
 # ============================================================================
-export FZF_DEFAULT_OPTS="
-  --color=fg:#4d4d4c,bg:#ffffff,hl:#555555
-  --color=fg+:#1a1a1a,bg+:#e8e8e8,hl+:#333333
-  --color=info:#888888,prompt:#555555,pointer:#333333
-  --color=marker:#555555,spinner:#888888,header:#8e908c
-  --color=border:#d6d6d6,gutter:#ffffff,scrollbar:#d6d6d6
-  --color=separator:#e0e0e0
-  --border=rounded
-
-  --margin=0,1
-  --padding=0,1
-  --info=inline-right
-  --separator='─'
-  --scrollbar='│'
-  --ellipsis='…'
-  --highlight-line
-  --prompt='▸ '
-  --pointer='▸'
-  --marker='●'
-"
+# Options and colours for every fzf, in one file the tmux popups read too.
+export FZF_DEFAULT_OPTS_FILE="$HOME/.config/fzf/fzfrc"
+unset FZF_DEFAULT_OPTS
 
 export FZF_CTRL_T_OPTS="
   --preview='bat --color=always --style=numbers --line-range=:200 {} 2>/dev/null || ls -la {} 2>/dev/null'
@@ -425,11 +408,11 @@ bindkey '^s' _sesh_picker
 [[ -f ~/.aliases/index ]] && source ~/.aliases/index
 
 # Colorized man pages via bat
-export MANPAGER="sh -c 'col -bx | bat -l man -p --theme=GitHub'"
+export MANPAGER="sh -c 'col -bx | bat -l man -p'"
 
 alias ls="eza --icons=auto"
-alias cat="bat --theme=GitHub --style=\"numbers,changes,header\""
-alias bat="bat --theme=GitHub --style=\"numbers,changes,header\""
+alias cat="bat --style=\"numbers,changes,header\""
+alias bat="bat --style=\"numbers,changes,header\""
 [ -x /Applications/SnowSQL.app/Contents/MacOS/snowsql ] && alias snowsql=/Applications/SnowSQL.app/Contents/MacOS/snowsql
 
 # Kubernetes aliases
@@ -598,6 +581,70 @@ fi
 if [[ "$INSIDE_EMACS" == 'ghostel' && -n "$ZETTA_GHOSTEL_NO_TRUECOLOR" ]]; then
   unset COLORTERM
 fi
+
+# A shell in a pane an agent opened (tmux-pane run/agent) says so in the
+# prompt, faintly: starship.toml shows ZETTA_PANE_AGENT.  Read once per
+# shell; tmux-pane tags the pane before the shell that stays is started.
+unset ZETTA_PANE_AGENT
+if [[ -n "$TMUX_PANE" ]]; then
+  () {
+    local tags=$(tmux display -p -t "$TMUX_PANE" '#{@spawned_name}|#{@spawned_by}' 2>/dev/null)
+    local name=${tags%%|*} by=${tags#*|}
+    [[ -n "$by" && -z "$name" ]] && name=agent
+    [[ -n "$name" ]] && export ZETTA_PANE_AGENT=$name
+  }
+fi
+
+# The prompt in one line (starship-sparse.toml) while the pane's
+# @prompt_sparse is on, as tmux resolves it: the pane's, else its
+# window's, else global.  Read when the shell starts and on SIGUSR1,
+# which is how tmuxel (, T h in Emacs) says it changed, to the shell
+# whose pid is the pane's @prompt_pid; the prompt on screen is redrawn
+# at once.  `prompt-sparse' toggles it from here.
+# Outside tmux the shell's own ZETTA_PROMPT_SPARSE says it instead.
+_zetta_prompt_density() {
+  local sparse=${ZETTA_PROMPT_SPARSE:-}
+  [[ -n "$TMUX_PANE" ]] && sparse=$(tmux display -p -t "$TMUX_PANE" '#{@prompt_sparse}' 2>/dev/null)
+  if [[ "$sparse" == on ]]; then
+    export STARSHIP_CONFIG=~/.config/starship-sparse.toml
+  else
+    unset STARSHIP_CONFIG
+  fi
+}
+_zetta_prompt_density
+TRAPUSR1() {
+  _zetta_prompt_density
+  zle && zle reset-prompt
+  return 0
+}
+# Only a shell named here is sent the signal (one without the trap would
+# die of it); a shell started inside this one takes over until it ends.
+[[ -n "$TMUX_PANE" ]] && tmux set -p -t "$TMUX_PANE" @prompt_pid $$ 2>/dev/null
+prompt-sparse() {
+  if [[ -n "$TMUX_PANE" ]]; then
+    tmux set -p -t "$TMUX_PANE" @prompt_sparse \
+      $([[ "$STARSHIP_CONFIG" == *sparse* ]] && echo off || echo on)
+  elif [[ "$STARSHIP_CONFIG" == *sparse* ]]; then
+    export ZETTA_PROMPT_SPARSE=off
+  else
+    export ZETTA_PROMPT_SPARSE=on
+  fi
+  _zetta_prompt_density
+}
+# hud [both|tmux|prompt]: less around this pane (~/.tmux/scripts/hud);
+# outside tmux there is only the prompt.
+hud() {
+  if [[ -n "$TMUX_PANE" ]]; then ~/.tmux/scripts/hud "${1:-both}"
+  else prompt-sparse; fi
+}
+# ^Xv (like tmux's PREFIX V): the same, at the prompt, without running a command.
+_zetta_hud_widget() {
+  hud >/dev/null 2>&1
+  _zetta_prompt_density
+  zle reset-prompt
+}
+zle -N _zetta_hud_widget
+bindkey '^Xv' _zetta_hud_widget
 
 # Command state on the tmux pane (@cmd_state etc.) for tmuxel's sidebar.
 # Last, so it wraps the final precmd.

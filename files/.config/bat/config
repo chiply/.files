@@ -1,0 +1,3 @@
+# The `ansi' theme draws in the 16 ANSI slots, which follow the Emacs
+# theme; the others are exact colours (docs/ansi-palette.md in .zetta.d).
+--theme=ansi
